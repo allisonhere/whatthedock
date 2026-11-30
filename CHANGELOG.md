@@ -6,6 +6,15 @@ only re-cut a build are folded into the nearest entry.
 ## [Unreleased]
 
 ### Added
+- Image Updates checks registry manifests for the running container's platform
+  without downloading layers. The container tree, Inspector, and Dashboard
+  show available updates and images already downloaded.
+- Review and deploy exact digests for standalone containers or Compose services.
+  The Updates Center supports search, multi-selection, sequential batches,
+  pull progress, health verification, and rollback from persistent history.
+- Image update settings cover automatic read-only checks, registry credentials
+  from the selected system, ignores, health timeouts, and rollback retention.
+  Demo mode illustrates the update and recovery workflow.
 - WhatTheDock has an app icon. The release installer adds it and a launcher
   entry under `~/.local/share` on Linux (a `WhatTheDock.desktop` you already
   have is left alone), and `whatthedock install-desktop` does the same after

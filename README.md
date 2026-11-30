@@ -128,7 +128,7 @@ That is usually faster than remembering every key.
 | `y` | Yank the selected container's configuration (Container Clipboard) |
 | `P` | Paste the yanked container onto the current host |
 | `D` | Delete the selected container/service; on a stack row, delete the whole stack |
-| `u` | Pull latest image and recreate in place |
+| `u` | Replicate with the existing pull-and-recreate flow. Open Docker image updates from the palette to review and deploy an exact digest. |
 | `e` | Open a shell in the selected running container |
 | `c` | Copy selected details |
 | `o` | Open a selected port, mount, or Compose path |
@@ -486,7 +486,8 @@ Settings include:
 - an **About** section: **About WhatTheDock** opens the About screen, and **View
   changelog** shows what changed in each release (bundled into the app; `j` / `k`
   scroll). `Esc` returns to Settings from both
-- update checks
+- Docker image update checks, registry and health timeouts, ignore rules, and retention
+- signed application update checks
 
 Press `Ctrl+S` to save.
 
@@ -536,9 +537,21 @@ activity, and problems.
 
 Mouse wheel and click work where the terminal supports them.
 
-## Updates
+## Docker Image Updates
 
-WhatTheDock can check GitHub releases for updates.
+Use `Ctrl+K` → **Open Docker image updates** to check the current system
+without pulling layers. Review OCI metadata, select one or more available
+updates, and approve the exact image digest before deployment. History shows
+the result and lets you restore a retained image when recovery is available.
+The Dashboard opens Image Updates with `u`.
+
+[Image update shortcuts, registry authentication, and rollback safety](docs/image-updates.md)
+
+![Image Updates Center in the WhatTheDock demo](screenshots/image-updates.png)
+
+## Application Updates
+
+WhatTheDock can check GitHub releases for application updates.
 
 When an update is available, it asks before installing. If you say yes, it
 downloads the matching release asset, verifies its signature, replaces the
@@ -622,6 +635,7 @@ More detail:
 
 - [Container and Compose creation workflow](docs/creation.md)
 - [Engineering handoff](docs/handoff.md)
+- [Docker image update architecture and opt-in integration test](docs/image-updates.md#implementation-and-tests)
 
 ## Release
 
