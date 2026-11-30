@@ -80,10 +80,14 @@ func dockerCLIEnv(cmd *exec.Cmd, system config.System) {
 var dockerComposeOutput = runDockerComposeOutput
 
 func runDockerComposeOutput(ctx context.Context, system config.System, project string, files []string, args ...string) ([]byte, error) {
+	return runDockerComposeInput(ctx, system, project, files, nil, "", args...)
+}
+
+func runDockerComposeInput(ctx context.Context, system config.System, project string, files, options []string, input string, args ...string) ([]byte, error) {
 	if system.Kind == "demo" {
 		return nil, errors.New("Compose is unavailable in demo mode")
 	}
-	command := []string{"compose"}
+	command := append([]string{"compose"}, options...)
 	if project != "" {
 		command = append(command, "-p", project)
 	}
@@ -100,10 +104,17 @@ func runDockerComposeOutput(ctx context.Context, system config.System, project s
 		if system.RemoteSocket != "" {
 			executable = "DOCKER_CONTEXT= docker "
 		}
-		return sshRun(ctx, system, executable+strings.Join(quoted, " "), "")
+		script := executable + strings.Join(quoted, " ")
+		if options != nil {
+			script += " 2>/dev/null"
+		}
+		return sshRun(ctx, system, script, input)
 	}
 	cmd := exec.CommandContext(ctx, "docker", command...)
 	dockerCLIEnv(cmd, system)
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	output, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError

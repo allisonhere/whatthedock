@@ -153,6 +153,23 @@ var helpSections = []helpSection{
 		},
 	},
 	{
+		Title: "Image Updates",
+		Entries: []helpEntry{
+			{"Ctrl+K", "open Docker image updates; the palette also checks the current container or system"},
+			{"Tab / Shift+Tab", "switch Available, All Images, Ignored, Errors, and History"},
+			{"r / Esc", "check images or cancel a check"},
+			{"/ / s / g", "search, change sort order, or group by Compose stack"},
+			{"Enter / c", "open image details and copy them"},
+			{"n", "look up GitHub release notes from image metadata"},
+			{"Space / a / A / x", "toggle a row, select visible or all system updates, or clear selection"},
+			{"i", "ignore or unignore the reviewed image digest"},
+			{"u / y", "review the selected updates, then confirm the reviewed digests"},
+			{"e", "change the batch failure policy during review"},
+			{"b", "review a retained rollback from History"},
+			{"F", "switch History between the current system and all systems"},
+		},
+	},
+	{
 		Title: "Settings And Systems",
 		Entries: []helpEntry{
 			{"Settings j / k", "switch section (sidebar) or move between rows; Esc steps back out"},

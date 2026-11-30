@@ -76,6 +76,9 @@ type PullProgress struct {
 	ID      string // short layer/blob ID
 	Current int64  // bytes so far for this layer (0 if not byte-denominated)
 	Total   int64  // bytes total for this layer (0 if unknown)
+
+	LayersObserved, LayersCompleted int
+	DownloadedBytes, BytesPerSecond int64 // Only byte-denominated downloading events.
 }
 
 type ContainerCreateSpec struct {

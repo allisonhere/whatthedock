@@ -40,6 +40,9 @@ func imageRefHasTag(ref string) bool {
 }
 
 func (m Model) listImageTagsCmd(ref string) tea.Cmd {
+	if m.provider.Host().ID == "demo" {
+		return func() tea.Msg { return imageTagsMsg{ref: ref, tags: []string{"latest", "stable", "demo"}} }
+	}
 	client := registry.Client{Login: m.registryLogin}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -379,6 +382,8 @@ func (m Model) handleImageCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if image.Removable() {
 				m.imageSelected[image.ID.ID] = !m.imageSelected[image.ID.ID]
 				m.imageCursor = clamp(m.imageCursor+1, 0, max(0, len(m.imageItems)-1))
+			} else if image.RetainedForUpdate() {
+				m.imageResult = "This image is retained for image update recovery."
 			} else {
 				m.imageError = ""
 				m.imageResult = image.DisplayName() + " can't be selected: a container uses it"
@@ -620,7 +625,10 @@ func imageTableRow(renderer tideui.Renderer, width, index int, marker string, hi
 	nameWidth, sizeWidth, stateWidth, idWidth := imageColumnWidths(width)
 	state := "USED"
 	stateColor := lipgloss.Color(activePalette.OK)
-	if image.Removable() {
+	if image.RetainedForUpdate() {
+		state = "RETAINED"
+		stateColor = activePalette.Warn
+	} else if image.Removable() {
 		state = "UNUSED"
 		stateColor = lipgloss.Color(activePalette.Bad)
 	}

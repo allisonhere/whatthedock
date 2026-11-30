@@ -324,6 +324,11 @@ func (m Model) dashboardGroupRow(renderer tideui.Renderer, group string, width i
 		text += fmt.Sprintf(" · %d stopped", stopped)
 	}
 	text += fmt.Sprintf(" · CPU %.1f%% · MEM %s", cpu, formatBytes(mem))
+	if group != "" && width >= 75 {
+		if count := m.updateCount(group); count > 0 {
+			text += fmt.Sprintf(" · ↑ %d", count)
+		}
+	}
 	right := dim.Render(text)
 	if attention > 0 {
 		right += lipgloss.NewStyle().Background(bg).Render("  ") +

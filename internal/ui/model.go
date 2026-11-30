@@ -31,6 +31,7 @@ import (
 	"github.com/allisonhere/whatthedock/internal/clipboard"
 	"github.com/allisonhere/whatthedock/internal/config"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/allisonhere/whatthedock/internal/registry"
 	"github.com/allisonhere/whatthedock/internal/systems"
 	"github.com/allisonhere/whatthedock/internal/templates"
@@ -91,6 +92,7 @@ const (
 	overlayResourceLimit
 	overlayActivity
 	overlayTemplates
+	overlayImageUpdates
 )
 
 type createCatalogMode int
@@ -219,6 +221,7 @@ type logViewState struct {
 }
 
 type appSettings struct {
+	ImageUpdates     config.ImageUpdateSettings
 	GraphStyle       graphStyle
 	GraphColor       graphColorMode
 	LogColor         logColorMode
@@ -347,6 +350,7 @@ const (
 type providerFactory func(context.Context, config.System) (app.Provider, error)
 
 type Model struct {
+	imageUpdates    imageUpdateView
 	provider        app.Provider
 	systemEpoch     uint64
 	connectedSystem config.System
@@ -1237,6 +1241,9 @@ func NewModelWithProviderFactory(provider app.Provider, persisted config.Setting
 		forgetRegistryLogin:  systems.ForgetRegistryLogin,
 		clipboard:            clipboard.NewDeploymentClipboard(),
 	}
+	if provider.Host().ID == "demo" {
+		m.imageUpdates.demoStore = imageupdates.DemoStore()
+	}
 	if host := provider.Host(); host.ID != "demo" {
 		if system := config.FindSystem(m.systems, string(host.ID)); system != nil {
 			m.activeSystem, m.connectedSystem = system.ID, *system
@@ -1287,6 +1294,7 @@ func defaultSettings() appSettings {
 }
 
 func (s *appSettings) applyPersisted(persisted config.Settings) {
+	s.ImageUpdates = persisted.ImageUpdates
 	switch persisted.GraphStyle {
 	case "blocks":
 		s.GraphStyle = graphStyleBlocks
@@ -1375,6 +1383,7 @@ func (s appSettings) persisted() config.Settings {
 	modalShadow := s.ModalShadow
 	startInDashboard := s.StartInDashboard
 	return config.Settings{
+		ImageUpdates:     s.ImageUpdates,
 		GraphStyle:       s.GraphStyle.String(),
 		GraphColor:       s.GraphColor.String(),
 		LogColor:         s.LogColor.String(),
@@ -1462,6 +1471,37 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
+	case imageCheckMsg:
+		m.acceptImageChecks(msg)
+		return m, nil
+	case imageNotesMsg:
+		if msg.epoch == m.systemEpoch {
+			if len(m.imageUpdates.notes) >= 256 || m.imageUpdates.notes == nil {
+				m.imageUpdates.notes = make(map[string]imageUpdateNotes)
+			}
+			m.imageUpdates.notes[msg.key] = msg.value
+			m.imageUpdates.notesLoading = ""
+		}
+		return m, nil
+	case imagePlansMsg:
+		if msg.epoch == m.systemEpoch && msg.generation == m.imageUpdates.generation && m.imageUpdates.deployment.preparing {
+			m.imageUpdates.deployment = imageDeploymentViewState{plans: msg.plans}
+		}
+		return m, nil
+	case imageDeploymentMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
+		m.busy = false
+		m.imageUpdates.deployment = imageDeploymentViewState{summary: true, outcomes: msg.outcomes}
+		m.imageUpdates.results = nil
+		clear(m.imageUpdates.chosen)
+		return m, tea.Batch(m.refreshCmd(), m.loadImageHistory())
+	case imageUpdateHistoryMsg:
+		if msg.epoch == m.systemEpoch {
+			m.imageUpdates.history, m.imageUpdates.historyError = msg.records, msg.err != nil
+		}
+		return m, nil
 	case snapshotMsg:
 		if msg.epoch != m.systemEpoch {
 			return m, nil
@@ -1523,7 +1563,12 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// where it was, same as any other refresh.
 			m.pendingSelectProject, m.pendingSelectService = "", ""
 		}
-		return m, m.restoreFocusedTreeRow(previousCursor, true)
+		selection := m.restoreFocusedTreeRow(previousCursor, true)
+		if m.imageUpdates.lastCheck.IsZero() && (m.settings.ImageUpdates.Startup || m.provider.Host().ID == "demo") && m.imageUpdates.cancel == nil {
+			check := m.checkImageUpdates(m.snapshotContainers(), false)
+			return m, tea.Batch(selection, check)
+		}
+		return m, selection
 	case standaloneEditMsg:
 		selected := m.selectedContainer()
 		if msg.epoch != m.systemEpoch || m.overlay != overlayNone || selected == nil || selected.ID != msg.id {
@@ -1690,9 +1735,14 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statusPulseTickMsg:
 		m.statusPulseFrame++
 		m.drainActionProgress()
+		m.drainImageDeployment()
 		m.tickHostPowerActionProgress()
 		if done, ready := m.tickCreateActionProgress(); ready {
 			return m.finishCreateDone(done)
+		}
+		if m.settings.ImageUpdates.Automatic && !m.busy && !m.imageDeploymentActive() && m.imageUpdates.cancel == nil && time.Since(m.imageUpdates.lastCheck) >= m.settings.ImageUpdates.CheckInterval() && !m.loading {
+			check := m.checkImageUpdates(m.snapshotContainers(), false)
+			return m, tea.Batch(tickStatusPulse(), check)
 		}
 		return m, tickStatusPulse()
 	case omarchyThemeTickMsg:
@@ -2273,6 +2323,12 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshCmd()
 	case systemSwitchMsg:
+		if m.imageUpdates.deployment.running {
+			if msg.provider != nil {
+				_ = msg.provider.Close()
+			}
+			return m, nil
+		}
 		if msg.err != nil {
 			m.status, m.statusErr = "system: "+msg.err.Error(), true
 			return m, nil
@@ -2282,6 +2338,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.activeSystem = msg.system.ID
 		m.connectedSystem = msg.system
 		m.systemEpoch++
+		m.imageUpdates = imageUpdateView{}
 		m.activityLog = nil
 		m.overlay = overlayNone
 		m.resetDockerState()
@@ -2640,6 +2697,8 @@ func (m *Model) applyTreeFilter(query string) tea.Cmd {
 
 func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.overlay {
+	case overlayImageUpdates:
+		return m.handleImageUpdatesKey(msg)
 	case overlayFilter:
 		switch msg.String() {
 		case "esc":
@@ -2739,6 +2798,8 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case overlayDashboard:
 		switch msg.String() {
+		case "u":
+			return m.openImageUpdates(0)
 		case "esc", "q", "d":
 			m.overlay = overlayNone
 		case "j", "down":
@@ -3490,6 +3551,12 @@ func (m *Model) startSettingsTextEdit(label string) {
 }
 
 func (m Model) settingsTextFieldValue(label string) string {
+	if field := imageUpdateSettingField(&m.settingsDraft.ImageUpdates, label); field != nil {
+		return *field
+	}
+	if label == "Registry concurrency" {
+		return strconv.Itoa(m.settingsDraft.ImageUpdates.Options().Concurrency)
+	}
 	switch label {
 	case "AI model":
 		return m.settingsDraft.AIModel
@@ -3503,6 +3570,14 @@ func (m Model) settingsTextFieldValue(label string) string {
 }
 
 func (m *Model) setSettingsTextFieldValue(label, value string) {
+	if field := imageUpdateSettingField(&m.settingsDraft.ImageUpdates, label); field != nil {
+		*field = strings.TrimSpace(value)
+		return
+	}
+	if label == "Registry concurrency" {
+		m.settingsDraft.ImageUpdates.Concurrency, _ = strconv.Atoi(value)
+		return
+	}
 	switch label {
 	case "AI model":
 		m.settingsDraft.AIModel = value
@@ -4304,6 +4379,9 @@ func dropLastRune(value string) string {
 
 func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 	switch id {
+	case actions.OpenImageUpdates, actions.CheckSelectedImage, actions.CheckSystemImages, actions.ReviewImageUpdates,
+		actions.UpdateSelectedImage, actions.UpdateStackImages, actions.UpdateChosenImages, actions.ImageUpdateHistory, actions.RollbackImageUpdate:
+		return m.imageUpdateCommand(id)
 	case actions.Refresh:
 		return m, m.refreshCmd()
 	case actions.Create:
@@ -4703,6 +4781,7 @@ func (m Model) settingsRows() []settingsRow {
 	if settings.AIProvider == aiProviderCustom {
 		rows = append(rows, settingsRow{label: "AI base URL", value: emptyAs(short(settings.AIBaseURL, 30), "(not set)"), kind: settingsRowText})
 	}
+	rows = append(rows, imageUpdateSettingsRows(settings.ImageUpdates)...)
 	rows = append(rows,
 		settingsRow{label: "Diagnostics", kind: settingsRowSection},
 		settingsRow{label: "App log", value: settings.AppLog.String()},
@@ -4862,6 +4941,13 @@ func (m *Model) cycleSetting(index, direction int) {
 		return
 	}
 	switch row.label {
+	case "Automatic image checks":
+		m.settingsDraft.ImageUpdates.Automatic = !m.settingsDraft.ImageUpdates.Automatic
+	case "Check images on startup":
+		m.settingsDraft.ImageUpdates.Startup = !m.settingsDraft.ImageUpdates.Startup
+	case "Auto rollback":
+		m.settingsDraft.ImageUpdates.DisableAutoRollback = !m.settingsDraft.ImageUpdates.DisableAutoRollback
+
 	case "Graph style":
 		m.settingsDraft.GraphStyle = graphStyle(modIndex(int(m.settingsDraft.GraphStyle)+direction, 5))
 	case "Graph color":
@@ -5350,6 +5436,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.overlay == overlayDashboard {
 		return m.handleDashboardMouse(msg)
 	}
+	if m.overlay == overlayImageUpdates {
+		return m.handleImageUpdateMouse(msg)
+	}
 	if m.overlay == overlayHelp {
 		m.handleHelpMouse(msg)
 		return m, nil
@@ -5476,6 +5565,14 @@ func (m Model) handleDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if isStatusRow {
+			lines := strings.Split(ansi.Strip(m.View()), "\n")
+			if msg.Y >= 0 && msg.Y < len(lines) {
+				text := lines[msg.Y]
+				if index := strings.Index(text, "↑ "); index >= 0 && strings.Contains(text[index:], "updates   u open") &&
+					msg.X >= ansi.StringWidth(text[:index]) && msg.X < ansi.StringWidth(text[:index])+24 {
+					return m.openImageUpdates(0)
+				}
+			}
 			return m.dashboardOpenProblems()
 		}
 		m.dashboardCursor, m.dashboardCursorID = row, domain.ResourceID{}
@@ -6567,6 +6664,10 @@ func (m *Model) drainLogs() {
 }
 
 func (m *Model) cleanup() {
+	m.cancelImageChecks()
+	if m.imageUpdates.deployment.cancel != nil {
+		m.imageUpdates.deployment.cancel()
+	}
 	if m.logCancel != nil {
 		m.logCancel()
 		m.logCancel = nil
@@ -6587,6 +6688,10 @@ func (m Model) filteredCommands() []actions.Command {
 		switch items[i].ID {
 		case actions.Edit, actions.FocusLogs, actions.OpenLogFilter:
 			items[i].Enabled = items[i].Enabled || stack
+		case actions.UpdateStackImages:
+			items[i].Enabled = m.currentRow() != nil && m.currentRow().project != ""
+		case actions.UpdateSelectedImage:
+			items[i].Enabled = selected != nil && m.imageUpdateResult(*selected).Eligible()
 		}
 	}
 	if query != "" {

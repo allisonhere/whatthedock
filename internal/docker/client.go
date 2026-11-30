@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -38,6 +39,7 @@ type LocalProvider struct {
 	// (registry.LoginHost form); PullImage sends them to the daemon so private
 	// images pull. Nil means anonymous pulls only.
 	RegistryLogin func(host string) (user, password string, ok bool)
+	UpdateLogin   func(context.Context, string) (string, string, bool)
 
 	cpuMu   sync.Mutex
 	cpuPrev map[string]cpuSample
@@ -614,12 +616,23 @@ func (p *LocalProvider) pullOptions(image string) imagetypes.PullOptions {
 }
 
 func (p *LocalProvider) PullImage(ctx context.Context, image string, onProgress func(app.PullProgress)) error {
-	rc, err := p.cli.ImagePull(ctx, image, p.pullOptions(image))
+	options := p.pullOptions(image)
+	if p.RegistryLogin == nil && p.UpdateLogin != nil {
+		if ref, err := registry.ParseReference(image); err == nil {
+			options.RegistryAuth = p.updateRegistryAuth(ctx, ref.Host)
+		}
+	}
+	return p.pullImage(ctx, image, options, onProgress)
+}
+
+func (p *LocalProvider) pullImage(ctx context.Context, image string, options imagetypes.PullOptions, onProgress func(app.PullProgress)) error {
+	rc, err := p.cli.ImagePull(ctx, image, options)
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
 	dec := json.NewDecoder(rc)
+	progressState := pullProgressState{started: time.Now()}
 	for {
 		var msg jsonmessage.JSONMessage
 		if err := dec.Decode(&msg); err != nil {
@@ -637,7 +650,7 @@ func (p *LocalProvider) PullImage(ctx context.Context, image string, onProgress 
 				progress.Current = msg.Progress.Current
 				progress.Total = msg.Progress.Total
 			}
-			onProgress(progress)
+			onProgress(progressState.observe(progress))
 		}
 	}
 }
@@ -666,6 +679,11 @@ func (p *LocalProvider) Images(ctx context.Context) ([]domain.Image, error) {
 // RemoveImage deliberately leaves Force false so Docker protects images that
 // are still referenced by a container or another image tag.
 func (p *LocalProvider) RemoveImage(ctx context.Context, ref string) error {
+	if image, err := p.cli.ImageInspect(ctx, ref); err == nil {
+		if (domain.Image{RepoTags: image.RepoTags}).RetainedForUpdate() {
+			return errors.New("image is retained for image update recovery")
+		}
+	}
 	_, err := p.cli.ImageRemove(ctx, ref, imagetypes.RemoveOptions{})
 	return err
 }
@@ -832,7 +850,7 @@ func FromInspect(host domain.HostID, inspect container.InspectResponse) domain.C
 		Compose: composeFromLabels(labels),
 	}
 	if inspect.Config != nil {
-		ctr.Image = inspect.Config.Image
+		ctr.Image = originalImageReference(inspect)
 		ctr.Env = append([]string(nil), inspect.Config.Env...)
 		ctr.Command = domain.JoinShellWords([]string(inspect.Config.Cmd))
 		ctr.Entrypoint = domain.JoinShellWords([]string(inspect.Config.Entrypoint))
@@ -955,11 +973,15 @@ func FromInspect(host domain.HostID, inspect container.InspectResponse) domain.C
 }
 
 func composeFromLabels(labels map[string]string) domain.ComposeRef {
+	files := labels[domain.LabelComposeConfigFiles]
+	if original := labels["io.whatthedock.image-update.compose-files"]; original != "" {
+		files = original
+	}
 	return domain.ComposeRef{
 		Project:         labels[domain.LabelComposeProject],
 		Service:         labels[domain.LabelComposeService],
 		ContainerNumber: labels[domain.LabelComposeContainerNo],
-		ConfigFiles:     labels[domain.LabelComposeConfigFiles],
+		ConfigFiles:     files,
 	}
 }
 

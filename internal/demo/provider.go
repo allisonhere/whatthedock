@@ -11,16 +11,19 @@ import (
 
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/opencontainers/go-digest"
 )
 
 type Provider struct {
-	mu         sync.Mutex
-	host       domain.Host
-	containers map[string]domain.Container
-	logs       map[string][]string
-	statsTicks map[string]int
-	networks   []domain.Network
-	volumes    []domain.Volume
+	retainedImages   map[string]digest.Digest
+	downloadedImages map[digest.Digest]bool
+	mu               sync.Mutex
+	host             domain.Host
+	containers       map[string]domain.Container
+	logs             map[string][]string
+	statsTicks       map[string]int
+	networks         []domain.Network
+	volumes          []domain.Volume
 }
 
 func NewProvider() *Provider {

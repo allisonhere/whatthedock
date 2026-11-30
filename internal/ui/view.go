@@ -20,6 +20,7 @@ import (
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/config"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/allisonhere/whatthedock/internal/systems"
 )
 
@@ -248,6 +249,11 @@ func (m Model) renderTree(renderer tideui.Renderer) string {
 		text := row.label
 		switch row.kind {
 		case rowProject:
+			if width >= 24 && len(m.imageUpdates.results) > 0 {
+				if count := m.updateCount(row.project); count > 0 {
+					suffix = healthSpan(fmt.Sprintf("%d ↑", count), activePalette.Warn, rowForeground(renderer, selected, row.muted))
+				}
+			}
 			if m.filter == "" && m.collapsed[row.project] {
 				prefix += "▸ "
 			} else {
@@ -260,6 +266,10 @@ func (m Model) renderTree(renderer tideui.Renderer) string {
 			baseFg := rowForeground(renderer, selected, row.muted)
 			prefix += healthSpan(statusGlyph(*row.container), healthColor, baseFg) + " "
 			suffix = healthSpan(statusText(*row.container), healthColor, baseFg)
+			if width >= 25 {
+				glyph, color := imageUpdateGlyph(m.imageUpdateResult(*row.container).State)
+				suffix += " " + healthSpan(glyph, color, baseFg)
+			}
 			text = containerTitle(*row.container)
 			// Dead is the one state that's actually gone, not just
 			// stopped/unhealthy — coloring only the small glyph and the
@@ -2016,6 +2026,20 @@ func (m Model) inspectorRows() []inspectorRow {
 	if ctr.HealthCheck != nil {
 		addField("Health", strings.Join(ctr.HealthCheck.Test, " "), "", inspectorStatusColor(ctr), "")
 	}
+	addSection("Image Update")
+	update := m.imageUpdateResult(ctr)
+	_, color := imageUpdateGlyph(update.State)
+	addField("Update", string(update.State), "", color, "")
+	if !update.Checked.IsZero() {
+		addField("Checked", update.Checked.Local().Format(time.DateTime), "", activePalette.Muted, "")
+	}
+	if update.RunningDigest != "" {
+		addFieldFull("Running digest", short(update.RunningDigest.String(), 20), update.RunningDigest.String(), "c", activePalette.Muted, "digest")
+	}
+	if update.Remote.Configuration != "" {
+		addFieldFull("Registry ID", short(update.Remote.Configuration.String(), 20), update.Remote.Configuration.String(), "c", activePalette.Info, "digest")
+	}
+
 	return rows
 }
 
@@ -2826,6 +2850,8 @@ func (m Model) renderOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		// in place (see logFilterFieldAction) — editing happens right next
 		// to the log lines it's filtering, not in a separate overlay.
 		return nil
+	case overlayImageUpdates:
+		return m.imageUpdateOverlay(renderer)
 	case overlayCommandPalette:
 		return m.commandPaletteOverlay(renderer)
 	case overlayThemePicker:
@@ -4025,6 +4051,9 @@ func (m Model) dashboardOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		lines = append(lines, dashboardPadLine(renderer, renderer.Styles.DetailMeta.Render("No running containers."), contentWidth))
 	}
 	lines = append(lines, dashboardPadLine(renderer, m.dashboardProblemsRow(renderer, attention, m.statusPulseFrame, contentWidth), contentWidth))
+	if count := m.updateCount(""); count > 0 {
+		lines[len(lines)-1] = dashboardPadLine(renderer, m.dashboardProblemsRow(renderer, attention, m.statusPulseFrame, max(1, contentWidth-25))+"   "+renderer.Styles.DetailMeta.Render(fmt.Sprintf("↑ %d updates   u open", count)), contentWidth)
+	}
 
 	group := "group"
 	if m.dashboardGrouped {
@@ -4659,7 +4688,14 @@ func (m Model) dashboardRow(renderer tideui.Renderer, ctr domain.Container, widt
 	// reported live as the status glyphs having the wrong background
 	// color.
 	glyph := lipgloss.NewStyle().Background(rowBg).Render(foregroundSpan(statusGlyph(ctr), inspectorStatusColor(ctr), baseFg, false))
-	name := lipgloss.NewStyle().Background(rowBg).Foreground(nameFg).Render(padRunes(truncateEllipsis(ctr.DisplayName(), cols.nameWidth), cols.nameWidth))
+	nameWidth := cols.nameWidth
+	updatePrefix := ""
+	if state := m.imageUpdateResult(ctr).State; width >= 80 && state == imageupdates.Available || width >= 80 && state == imageupdates.Downloaded {
+		glyph, color := imageUpdateGlyph(state)
+		updatePrefix = lipgloss.NewStyle().Background(rowBg).Foreground(color).Render(glyph + " ")
+		nameWidth = max(0, nameWidth-2)
+	}
+	name := updatePrefix + lipgloss.NewStyle().Background(rowBg).Foreground(nameFg).Render(padRunes(truncateEllipsis(ctr.DisplayName(), nameWidth), nameWidth))
 
 	cpuNum := lipgloss.NewStyle().Background(rowBg).Foreground(dashboardGraphColor(cpuPct)).
 		Render(rightAlignRunes(fmt.Sprintf("%.1f%%", cpuPct), cols.pctWidth))

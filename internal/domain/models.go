@@ -181,7 +181,16 @@ func (i Image) DisplayName() string {
 	return "<none>"
 }
 
-func (i Image) Removable() bool { return i.Containers == 0 }
+func (i Image) Removable() bool { return i.Containers == 0 && !i.RetainedForUpdate() }
+
+func (i Image) RetainedForUpdate() bool {
+	for _, tag := range i.RepoTags {
+		if strings.HasPrefix(tag, "whatthedock/retained-image:") {
+			return true
+		}
+	}
+	return false
+}
 
 // ImageLayer is one entry of an image's build history, newest first as Docker
 // reports it. CreatedBy is the Dockerfile instruction (or builder note) that

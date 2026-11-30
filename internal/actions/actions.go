@@ -11,44 +11,53 @@ import (
 type ID string
 
 const (
-	Edit           ID = "edit"
-	ShowDashboard  ID = "dashboard"
-	Refresh        ID = "refresh"
-	Create         ID = "create-container"
-	StartStop      ID = "start-stop-container"
-	Restart        ID = "restart-container"
-	Pause          ID = "pause-container"
-	Kill           ID = "kill-container"
-	Delete         ID = "delete-container"
-	Replicate      ID = "replicate-container"
-	RestoreBackup  ID = "restore-compose-backup"
-	Clone          ID = "clone-container"
-	Yank           ID = "yank-container"
-	Paste          ID = "paste-container"
-	CurateImages   ID = "curate-images"
-	CurateNetworks ID = "curate-networks"
-	CurateVolumes  ID = "curate-volumes"
-	CurateCompose  ID = "curate-compose"
-	ExecShell      ID = "exec-shell"
-	FocusLogs      ID = "focus-logs"
-	ShowProblems   ID = "show-problems"
-	ShowStats      ID = "show-stats"
-	ShowActivity   ID = "show-activity"
-	ShowTemplates  ID = "show-templates"
-	OpenCopy       ID = "open-copy"
-	OpenPort       ID = "open-port"
-	OpenMount      ID = "open-mount"
-	OpenFilter     ID = "open-filter"
-	OpenLogFilter  ID = "open-log-filter"
-	OpenHelp       ID = "open-help"
-	OpenAbout      ID = "open-about"
-	OpenTheme      ID = "open-theme"
-	OpenSettings   ID = "open-settings"
-	OpenSystems    ID = "open-systems"
-	CommandPalette ID = "command-palette"
-	ShutdownHost   ID = "shutdown-host"
-	RebootHost     ID = "reboot-host"
-	Quit           ID = "quit"
+	OpenImageUpdates    ID = "openimageupdates"
+	CheckSelectedImage  ID = "checkselectedimage"
+	CheckSystemImages   ID = "checksystemimages"
+	ReviewImageUpdates  ID = "reviewimageupdates"
+	UpdateSelectedImage ID = "updateselectedimage"
+	UpdateStackImages   ID = "updatestackimages"
+	UpdateChosenImages  ID = "updatechosenimages"
+	ImageUpdateHistory  ID = "imageupdatehistory"
+	RollbackImageUpdate ID = "rollbackimageupdate"
+	Edit                ID = "edit"
+	ShowDashboard       ID = "dashboard"
+	Refresh             ID = "refresh"
+	Create              ID = "create-container"
+	StartStop           ID = "start-stop-container"
+	Restart             ID = "restart-container"
+	Pause               ID = "pause-container"
+	Kill                ID = "kill-container"
+	Delete              ID = "delete-container"
+	Replicate           ID = "replicate-container"
+	RestoreBackup       ID = "restore-compose-backup"
+	Clone               ID = "clone-container"
+	Yank                ID = "yank-container"
+	Paste               ID = "paste-container"
+	CurateImages        ID = "curate-images"
+	CurateNetworks      ID = "curate-networks"
+	CurateVolumes       ID = "curate-volumes"
+	CurateCompose       ID = "curate-compose"
+	ExecShell           ID = "exec-shell"
+	FocusLogs           ID = "focus-logs"
+	ShowProblems        ID = "show-problems"
+	ShowStats           ID = "show-stats"
+	ShowActivity        ID = "show-activity"
+	ShowTemplates       ID = "show-templates"
+	OpenCopy            ID = "open-copy"
+	OpenPort            ID = "open-port"
+	OpenMount           ID = "open-mount"
+	OpenFilter          ID = "open-filter"
+	OpenLogFilter       ID = "open-log-filter"
+	OpenHelp            ID = "open-help"
+	OpenAbout           ID = "open-about"
+	OpenTheme           ID = "open-theme"
+	OpenSettings        ID = "open-settings"
+	OpenSystems         ID = "open-systems"
+	CommandPalette      ID = "command-palette"
+	ShutdownHost        ID = "shutdown-host"
+	RebootHost          ID = "reboot-host"
+	Quit                ID = "quit"
 )
 
 type Command struct {
@@ -84,6 +93,15 @@ func Catalog(selected *domain.Container) []Command {
 		{ID: Clone, Name: "Clone container or Compose service under a new name", Shortcut: "C", Aliases: []string{"duplicate", "copy container"}, Enabled: hasContainer, Category: "Container Management"},
 		{ID: Yank, Name: "Yank container configuration (Container Clipboard)", Shortcut: "y", Aliases: []string{"clipboard", "copy container config", "migrate"}, Enabled: hasContainer, Category: "Container Management"},
 		{ID: Paste, Name: "Paste yanked container onto this host (Container Clipboard)", Shortcut: "P", Aliases: []string{"clipboard", "deploy yanked", "migrate"}, Enabled: true, Category: "Container Management"},
+		{ID: OpenImageUpdates, Name: "Open Docker image updates", Enabled: true, Category: "Docker Resources"},
+		{ID: CheckSelectedImage, Name: "Check selected container for image updates", Enabled: hasContainer, Category: "Docker Resources"},
+		{ID: CheckSystemImages, Name: "Check all images on current system", Enabled: true, Category: "Docker Resources"},
+		{ID: ReviewImageUpdates, Name: "Review available image updates", Enabled: true, Category: "Docker Resources"},
+		{ID: UpdateSelectedImage, Name: "Update selected container image", Enabled: hasContainer, Category: "Docker Resources"},
+		{ID: UpdateStackImages, Name: "Update selected Compose stack images", Enabled: false, Category: "Docker Resources"},
+		{ID: UpdateChosenImages, Name: "Update selected containers", Enabled: true, Category: "Docker Resources"},
+		{ID: ImageUpdateHistory, Name: "View image update history", Enabled: true, Category: "Docker Resources"},
+		{ID: RollbackImageUpdate, Name: "Roll back container image update", Enabled: true, Category: "Docker Resources"},
 		{ID: CurateImages, Name: "Curate Docker images", Shortcut: "", Aliases: []string{"images", "unused images", "prune images", "cleanup images"}, Enabled: true, Category: "Docker Resources"},
 		{ID: CurateNetworks, Name: "Curate Docker networks", Shortcut: "", Aliases: []string{"networks", "unused networks", "prune networks", "address pool", "cleanup networks"}, Enabled: true, Category: "Docker Resources"},
 		{ID: CurateVolumes, Name: "Curate Docker volumes", Shortcut: "", Aliases: []string{"volumes", "unused volumes", "prune volumes", "cleanup volumes"}, Enabled: true, Category: "Docker Resources"},

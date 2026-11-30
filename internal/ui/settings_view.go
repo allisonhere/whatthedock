@@ -68,6 +68,31 @@ func settingsLabelWidth(width int) int {
 // settingsHint is the one-line description shown under a setting.
 func settingsHint(row settingsRow) string {
 	switch row.label {
+	case "Automatic image checks":
+		return "check registry manifests periodically while WhatTheDock is open"
+	case "Check images on startup":
+		return "run a read-only registry check when the system connects"
+	case "Image check interval":
+		return "time between automatic checks (1m–24h)"
+	case "Registry timeout":
+		return "time allowed per manifest lookup (1s–1m)"
+	case "Registry concurrency":
+		return "maximum simultaneous checks (1–32)"
+	case "Registry cache":
+		return "reuse successful manifest checks for this duration (0s–1h)"
+	case "Health timeout":
+		return "time to wait for workload health after deployment (5s–10m)"
+	case "Auto rollback":
+		return "restore the previous image after a failed health check"
+	case "Rollback retention":
+		return "retain the previous image for this duration (1h–2160h)"
+	case "Ignored images":
+		return "space-separated image references or repositories, such as docker.io/library/redis"
+	case "Ignored digests":
+		return "space-separated repository@digest entries; press i in Image Updates to add or remove one"
+	case "Ignored containers":
+		return "space-separated system/name pairs, such as local/redis"
+
 	case "Graph style":
 		return "how CPU, memory and network history is drawn: wave, blocks, braille, bars or gauge"
 	case "Graph color":
