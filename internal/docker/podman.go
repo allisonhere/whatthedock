@@ -42,11 +42,44 @@ func PodmanSocketCandidates(uid int, runtimeDir string) []string {
 
 // ResolveHost expands PodmanHostAlias (case-insensitive) to a unix://
 // socket URI and returns any other value unchanged.
+//
+// An empty value means "the default engine": normally Docker's socket, but
+// on a Podman-only machine (no DOCKER_HOST, no answering Docker socket) it
+// falls back to a live Podman socket so Podman users need no setup.
 func ResolveHost(dockerHost string) string {
+	if strings.TrimSpace(dockerHost) == "" {
+		return defaultHost(os.Getenv("DOCKER_HOST"), defaultDockerSocket, PodmanSocketCandidates(os.Getuid(), os.Getenv("XDG_RUNTIME_DIR")))
+	}
 	if !IsPodmanAlias(dockerHost) {
 		return dockerHost
 	}
 	return resolvePodmanHost(PodmanSocketCandidates(os.Getuid(), os.Getenv("XDG_RUNTIME_DIR")))
+}
+
+const defaultDockerSocket = "/var/run/docker.sock"
+
+// defaultHost returns "" (let the Docker client use its defaults) unless
+// DOCKER_HOST is unset, Docker's socket doesn't answer, and a Podman socket
+// does. Docker always wins when both run.
+func defaultHost(envHost, dockerSocket string, podmanCandidates []string) string {
+	if envHost != "" || socketAnswers(dockerSocket) {
+		return ""
+	}
+	for _, path := range podmanCandidates {
+		if socketAnswers(path) {
+			return "unix://" + path
+		}
+	}
+	return ""
+}
+
+func socketAnswers(path string) bool {
+	conn, err := net.DialTimeout("unix", path, 250*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 // IsPodmanAlias reports whether dockerHost is the podman shorthand.

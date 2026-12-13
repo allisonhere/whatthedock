@@ -359,6 +359,9 @@ func DockerHostLabel(system config.System) string {
 		if system.DockerHost != "" {
 			return system.DockerHost
 		}
+		if host := dockerprovider.ResolveHost(""); host != "" {
+			return "podman (" + host + ", detected)"
+		}
 		return "docker default"
 	default:
 		if system.DockerHost != "" {
