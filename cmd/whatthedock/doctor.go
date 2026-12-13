@@ -333,7 +333,7 @@ func configSanityIssues(raw config.Settings) []sanityIssue {
 				issues = append(issues, sanityIssue{sevWarn, fmt.Sprintf("system %q has a non-absolute local socket path %q", displaySystemName(sys), sys.LocalSocket), "Use an absolute path, or leave it blank to use the default."})
 			}
 		}
-		if sys.Kind != "ssh" && strings.TrimSpace(sys.DockerHost) != "" {
+		if sys.Kind != "ssh" && strings.TrimSpace(sys.DockerHost) != "" && !docker.IsPodmanAlias(sys.DockerHost) {
 			if u, err := url.Parse(sys.DockerHost); err != nil || u.Scheme == "" {
 				issues = append(issues, sanityIssue{sevWarn, fmt.Sprintf("system %q has a Docker host value that doesn't look like a valid URI: %q", displaySystemName(sys), sys.DockerHost), "Expected something like tcp://host:2375 or unix:///path/to.sock."})
 			}
@@ -382,7 +382,11 @@ func dockerChecks(ctx context.Context, report *doctorReport, deps doctorDeps, no
 	pingErr := checker.Ping(pingCtx)
 	cancel()
 	if pingErr != nil {
-		report.add(sectionDocker, "Connection", sevFail, "unreachable", pingErr.Error())
+		remediation := pingErr.Error()
+		if isPodmanTarget(*active, dockerHost) {
+			remediation += " — start the Podman API socket: systemctl --user enable --now podman.socket (rootful: sudo systemctl enable --now podman.socket)"
+		}
+		report.add(sectionDocker, "Connection", sevFail, "unreachable", remediation)
 		return domain.Snapshot{}, false
 	}
 	report.add(sectionDocker, "Connection", sevPass, "reachable", "")
@@ -409,6 +413,12 @@ func dockerChecks(ctx context.Context, report *doctorReport, deps doctorDeps, no
 	}
 	report.add(sectionDocker, "Containers", sevPass, fmt.Sprintf("%d visible", countContainers(snapshot)), "")
 	return snapshot, true
+}
+
+// isPodmanTarget reports whether a system points at a Podman API socket,
+// either through the "podman" shorthand or an explicit podman.sock path.
+func isPodmanTarget(system config.System, dockerHost string) bool {
+	return docker.IsPodmanAlias(system.DockerHost) || strings.HasSuffix(dockerHost, "/podman.sock")
 }
 
 func countContainers(snapshot domain.Snapshot) int {

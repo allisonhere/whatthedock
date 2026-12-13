@@ -6,6 +6,10 @@ only re-cut a build are folded into the nearest entry.
 ## [Unreleased]
 
 ### Added
+- Podman support through its Docker-compatible API. Set a local system's
+  Docker host to `podman` to use the detected Podman socket. `doctor` labels
+  Podman servers and explains how to start an inactive socket. See the
+  [Podman guide](docs/podman.md).
 - Image Updates checks registry manifests for the running container's platform
   without downloading layers. The container tree, Inspector, and Dashboard
   show available updates and images already downloaded.

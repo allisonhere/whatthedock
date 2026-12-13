@@ -55,7 +55,7 @@ func NewProvider(id, name, dockerHost string) (*LocalProvider, error) {
 	// honored. An explicit host is appended after, so it still wins over
 	// DOCKER_HOST without discarding that TLS configuration.
 	opts := []client.Opt{client.FromEnv, client.WithAPIVersionNegotiation()}
-	if dockerHost != "" {
+	if dockerHost = ResolveHost(dockerHost); dockerHost != "" {
 		opts = append(opts, client.WithHost(dockerHost))
 	}
 	cli, err := client.NewClientWithOpts(opts...)
@@ -90,7 +90,7 @@ func (p *LocalProvider) ServerVersion(ctx context.Context) (version, apiVersion 
 	if err != nil {
 		return "", "", err
 	}
-	return v.Version, v.APIVersion, nil
+	return engineVersion(v), v.APIVersion, nil
 }
 
 func (p *LocalProvider) Snapshot(ctx context.Context) (domain.Snapshot, error) {

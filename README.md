@@ -388,8 +388,11 @@ System keys:
 Supported system types:
 
 - `local`: Docker on this machine, using normal Docker defaults unless you set
-  a host.
+  a host. Set the host to `podman` to use the local Podman API socket.
 - `ssh`: a tunnel to a remote Docker socket.
+
+Podman works through its Docker-compatible API. See the
+[Podman guide](docs/podman.md) for socket setup and Compose requirements.
 
 SSH auth modes:
 

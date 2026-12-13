@@ -344,7 +344,7 @@ func DockerHostFor(system config.System) string {
 	case "ssh":
 		return "unix://" + system.LocalSocket
 	default:
-		return system.DockerHost
+		return dockerprovider.ResolveHost(system.DockerHost)
 	}
 }
 
@@ -353,6 +353,9 @@ func DockerHostLabel(system config.System) string {
 	case "ssh":
 		return "unix://" + system.LocalSocket
 	case "local":
+		if dockerprovider.IsPodmanAlias(system.DockerHost) {
+			return "podman (" + dockerprovider.ResolveHost(system.DockerHost) + ")"
+		}
 		if system.DockerHost != "" {
 			return system.DockerHost
 		}

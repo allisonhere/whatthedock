@@ -538,3 +538,45 @@ func TestDoctorComposeBackupCleanWhenNoKeysLost(t *testing.T) {
 		t.Fatalf("Compose files = %#v, want a PASS row", c)
 	}
 }
+
+// TestBuildDoctorReportPodmanAlias checks the "podman" Docker host
+// shorthand is accepted by the config sanity check and that an unreachable
+// Podman socket gets a remediation naming the systemd socket unit.
+func TestBuildDoctorReportPodmanAlias(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	deps := baseDoctorDeps(t)
+	settings := config.Settings{ActiveSystem: "pod", Systems: []config.System{{ID: "pod", Name: "pod", Kind: "local", DockerHost: "podman"}}}
+	deps.loadRawSettings = func(string) (config.Settings, error) { return settings, nil }
+	var gotHost string
+	deps.newDockerChecker = func(host string) (dockerChecker, error) {
+		gotHost = host
+		return &fakeDockerChecker{pingErr: errors.New("connection refused")}, nil
+	}
+
+	report := buildDoctorReport(context.Background(), deps)
+
+	if !strings.HasPrefix(gotHost, "unix://") || !strings.HasSuffix(gotHost, "/podman.sock") {
+		t.Fatalf("checker host = %q, want resolved podman socket", gotHost)
+	}
+	for _, c := range report.Checks {
+		if strings.Contains(c.Message, "valid URI") {
+			t.Fatalf("podman alias flagged as invalid URI: %#v", c)
+		}
+	}
+	c, ok := findCheck(report, sectionDocker, "Connection")
+	if !ok || c.Severity != sevFail || !strings.Contains(c.Remediation, "podman.socket") {
+		t.Fatalf("Docker/Connection = %#v, want FAIL with podman.socket remediation", c)
+	}
+}
+
+func TestBuildDoctorReportShowsPodmanServer(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	deps := baseDoctorDeps(t)
+	deps.newDockerChecker = func(string) (dockerChecker, error) {
+		return &fakeDockerChecker{version: "Podman 6.2.1", apiVersion: "1.44"}, nil
+	}
+	report := buildDoctorReport(context.Background(), deps)
+	if c, ok := findCheck(report, sectionDocker, "Server"); !ok || c.Message != "Podman 6.2.1 (API 1.44)" {
+		t.Fatalf("Docker/Server = %#v", c)
+	}
+}

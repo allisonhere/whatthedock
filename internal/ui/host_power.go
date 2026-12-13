@@ -128,7 +128,7 @@ func (m Model) openHostPowerConfirm(kind hostPowerKind) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	system := m.activeSystemConfig()
-	if system.Kind != "ssh" && system.DockerHost != "" && !strings.HasPrefix(system.DockerHost, "unix://") {
+	if host := systems.DockerHostFor(system); system.Kind != "ssh" && host != "" && !strings.HasPrefix(host, "unix://") {
 		m.status, m.statusErr = "host power needs a local Unix socket or an SSH system", true
 		return m, nil
 	}

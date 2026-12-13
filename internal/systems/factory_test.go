@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/allisonhere/whatthedock/internal/config"
+	dockerprovider "github.com/allisonhere/whatthedock/internal/docker"
 )
 
 func TestFactoryBuildsSSHTunnelCommand(t *testing.T) {
@@ -246,6 +247,7 @@ func TestDockerHostFor(t *testing.T) {
 		{name: "local default", system: config.System{Kind: "local"}, want: ""},
 		{name: "local host", system: config.System{Kind: "local", DockerHost: "tcp://host:2375"}, want: "tcp://host:2375"},
 		{name: "ssh", system: config.System{Kind: "ssh", LocalSocket: "/tmp/x.sock"}, want: "unix:///tmp/x.sock"},
+		{name: "podman alias", system: config.System{Kind: "local", DockerHost: "podman"}, want: dockerprovider.ResolveHost("podman")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -265,6 +267,7 @@ func TestDockerHostLabel(t *testing.T) {
 		{name: "local default", system: config.System{Kind: "local"}, want: "docker default"},
 		{name: "local host", system: config.System{Kind: "local", DockerHost: "tcp://host:2375"}, want: "tcp://host:2375"},
 		{name: "ssh", system: config.System{Kind: "ssh", LocalSocket: "/tmp/x.sock"}, want: "unix:///tmp/x.sock"},
+		{name: "podman alias", system: config.System{Kind: "local", DockerHost: "podman"}, want: "podman (" + dockerprovider.ResolveHost("podman") + ")"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
