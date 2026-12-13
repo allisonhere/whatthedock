@@ -1,7 +1,9 @@
 # Container And Compose Creation
 
 WhatTheDock includes a keyboard-first creation overlay for drafting either a
-standalone Docker container or a Compose service.
+standalone Docker container or a Compose service. For platform-aware image
+checks and digest-bound deployment of existing workloads, see
+[Docker image updates](image-updates.md).
 
 Open the creation overlay with `n` or from the command palette with
 `Ctrl+K`, then choose **Create container or Compose service**.
@@ -281,6 +283,14 @@ It keeps the original container until the replacement can use the name and
 reach the requested running state. If promotion or startup fails, WhatTheDock
 attempts to restore the original name and running state. Confirm with `y`, cancel with
 `n`/`Esc`.
+
+Use **Open Docker image updates** from `Ctrl+K` to review an exact digest
+before deployment. That workflow verifies health and creates an image
+rollback record for eligible standalone containers and Compose services.
+For Compose, it replays the recorded files and passes an image override
+through standard input. The project files stay as written. **Restore last
+compose backup** restores Compose configuration files. The **History** tab
+in Image Updates restores a retained image and its applicable configuration.
 
 Create and Edit show progress inside the confirmation overlay after you press
 `y`, replacing the confirm/cancel hints with the current phase plus a smooth

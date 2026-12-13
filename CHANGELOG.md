@@ -18,7 +18,9 @@ only re-cut a build are folded into the nearest entry.
   pull progress, health verification, and rollback from persistent history.
 - Image update settings cover automatic read-only checks, registry credentials
   from the selected system, ignores, health timeouts, and rollback retention.
-  Demo mode illustrates the update and recovery workflow.
+  The image curator protects images retained for rollback. On the Dashboard,
+  `u` opens Image Updates. Demo mode illustrates updates and recovery.
+  See the [Docker image updates guide](docs/image-updates.md).
 - WhatTheDock has an app icon. The release installer adds it and a launcher
   entry under `~/.local/share` on Linux (a `WhatTheDock.desktop` you already
   have is left alone), and `whatthedock install-desktop` does the same after
@@ -66,8 +68,8 @@ only re-cut a build are folded into the nearest entry.
   repository (`nginx`, `linuxserver/radarr`) lists its tags from the registry so
   you can pick one; `repo:tag` pulls directly. Registries using the standard v2
   token (Bearer) or Basic authentication are supported. `Ctrl+L` at the prompt saves a registry
-  login in the OS keychain; it is used for tag listing and for every later pull
-  from that registry (including Replicate and create), so private images work.
+  login in the OS keychain for tag listing and direct Docker pulls through the
+  local socket or named pipe. SSH pulls use the remote account's Docker credentials.
 - Compose catalog: `G` clones a Git repository (shallow), lists its Compose
   files, and adds the one you pick as a draft. Needs `git` on the machine running
   WhatTheDock.
@@ -97,7 +99,7 @@ only re-cut a build are folded into the nearest entry.
   round-trips.
 - After a theme change the FLEET card and the help legend kept the default
   theme's status colors.
-- The update check read GitHub's release JSON with no size limit; it is capped
+- The application update check read GitHub's release JSON with no size limit; it is capped
   at 1 MiB like the binary and signature downloads.
 - Restoring or pruning Compose backups found nothing when the compose file's path
   contained `[`, `]`, `*` or `?`.

@@ -1,47 +1,47 @@
 # Engineering Handoff
 
-## Current State
+## Current workflows
 
-This branch adds a creation workflow to WhatTheDock:
+- Start the current checkout with `./start.sh`. Use `./start.sh --demo` for
+  the built-in Docker fixtures.
+- [Container and Compose creation](creation.md) covers Create, Edit, Clone,
+  Delete, Replicate, and Compose file recovery.
+- [Docker image updates](image-updates.md) covers manifest checks, exact
+  digest deployment, health verification, image retention, and rollback.
+  The main view's `u` opens Replicate. Dashboard `u` opens Image Updates.
+- [Application updates](../README.md#application-updates) use GitHub release
+  assets and the signed installer code in `internal/update`.
 
-- `n` opens a create overlay.
-- Command palette includes **Create container or Compose service**.
-- The create overlay supports Compose service drafts and standalone container
-  drafts, switched with `[`/`]` mode tabs.
-- Standalone drafts can create and start Docker containers through the provider
-  API after confirmation.
-- Compose drafts write an override file and run Docker Compose after
-  confirmation, against local or SSH systems.
-- Compose file selection has a TUI file browser, local or remote depending on
-  the active system.
-- Single-service Create/Edit drafts show `Image action` (`keep` or
-  `pull latest`); stack drafts do not.
-- Create/Edit confirmation keeps the overlay open while work is running and
-  shows the current phase plus a smooth 0–100% progress bar near the confirmed
-  action, with no duplicate status-bar progress for the same operation. Fast
-  successful actions wait for the roughly three-second cosmetic bar to finish;
-  failures still return immediately.
-- `Ctrl+S` validation, catalog save, and override-YAML save feedback render as
-  create-local notices in the active create/catalog/editor overlay instead of
-  relying on the bottom status bar.
-- Opening create for an already-managed service detects and loads its
-  existing override instead of regenerating it, and the form's fields sync to
-  match whatever override content ends up loaded or hand-edited.
-- `Ctrl+Y` opens the override YAML in a full-size Ripple editor, with
-  real-time lint feedback, syntax highlighting, and an optional persistent
-  vim mode.
+## Docker image update code paths
 
-Local working tree at handoff:
+| Path | Responsibility |
+| --- | --- |
+| `internal/registry/manifests.go` | Normalized references, registry authentication, OCI manifests and configuration |
+| `internal/imageupdates` | Check results, request deduplication, deployment, recovery, release notes, and versioned history |
+| `internal/docker/imageupdates.go` | Docker inspection, exact image pulls, standalone replacement, and recovery |
+| `internal/systems/registry_updates.go` | Matching local or SSH Docker credentials |
+| `internal/ui/image_updates*.go` | Review flow, Compose adapter, progress, history, and settings |
+| `internal/demo/imageupdates.go` | Deterministic check, deployment, and rollback fixtures |
 
-- Branch `main`, ahead of `origin/main` by 2 commits.
-- Modified files are the current task surface:
-  `README.md`, `docs/creation.md`, `docs/handoff.md`,
-  `internal/ui/create.go`, `internal/ui/create_test.go`,
-  `internal/ui/create_view.go`, `internal/ui/model.go`,
-  `internal/ui/model_test.go`, and `internal/ui/view.go`.
-  No untracked files were present in the latest `git status --short --branch`.
+Keep registry failures typed and bind async check results to the system
+epoch and check generation. Record recovery state before replacement. The
+history file for a standalone rollback may contain environment values, so
+keep its permissions restricted and omit the raw configuration from UI
+messages. Compose replacements preserve the recorded file order and target
+only the selected service and its replicas.
 
-## Main Code Paths
+## Verification
+
+Run `make check`, `git diff --check`, and `git status --short` from the
+repository root. Use the [opt-in integration tests](image-updates.md#implementation-and-tests)
+for live replacement and rollback on a disposable daemon.
+
+## Historical creation workflow handoff
+
+The sections below record the original creation workflow implementation.
+Use the current workflow guides above for commands and behavior.
+
+### Main Code Paths
 
 - `internal/actions/actions.go`
   - Adds the `create-container`, `delete-container`, `replicate-container`,
@@ -133,7 +133,7 @@ Local working tree at handoff:
     calls, Compose override generation and field-sync, temp-file cleanup,
     local and remote file browser selection, and the override editor.
 
-## User Workflow
+### User Workflow
 
 Creation starts with `n`.
 
@@ -155,7 +155,7 @@ Standalone mode:
 5. `y` calls Docker create/start through `app.Provider` while the
    confirmation overlay shows progress.
 
-## Safety Behavior
+### Safety Behavior
 
 - Destructive or mutating create actions require confirmation.
 - Once Create/Edit work is in flight, the confirmation overlay ignores cancel
@@ -170,7 +170,7 @@ Standalone mode:
   work against SSH systems too, running each step on the remote host over the
   same `ssh` convention used for the Docker socket tunnel.
 
-## Verification Commands
+### Verification Commands
 
 Run these from the repository root before claiming the branch is ready:
 
@@ -194,7 +194,7 @@ The latest pass completed successfully with:
 - `gofmt -l .`
 - `git diff --check`
 
-## Next Work
+### Follow-up notes from the original handoff
 
 - Reevaluate all status-bar messages. Recent create/edit work moved progress,
   validation, and save feedback closer to the action that triggered it; the
@@ -316,7 +316,7 @@ Remaining:
   than a shared multiplexed connection — noticeable latency, not correctness,
   but worth revisiting if it becomes annoying in practice.
 
-## Planned: Inspector Pane Row Cursor, Copy & Expand
+### Planned: Inspector Pane Row Cursor, Copy & Expand
 
 Done — implemented in the same session this was drafted, following the
 prompt below step by step. Left here as a design reference: `inspectorRow`/
@@ -537,7 +537,7 @@ container resets inspectorCursor to 0. Confirm c on the tree/activity panes
 still opens the original Copy overlay unchanged.
 ~~~
 
-## Known Constraints
+### Known Constraints
 
 - Compose generated YAML (the override path, for services not yet in base) is
   intentionally simple and quoted — that generation step is still not

@@ -10,6 +10,7 @@ It is meant for the stuff you do all the time:
 - see what is running
 - check logs and problems
 - start, stop, restart, edit, clone, delete, or recreate containers
+- check Docker images for updates, deploy reviewed digests, and roll back from history
 - manage local and remote Docker hosts
 - keep a small library of Compose files you can edit, save, and make live
 - yank a container's configuration on one host, switch hosts, and paste it
@@ -203,7 +204,8 @@ Writing to a Compose file is treated as something you may want to undo:
 - `Restore last compose backup` (from `Ctrl+K`) puts the newest backup back,
   snapshotting the current file first so the restore is itself reversible. Run
   `u` (Replicate) afterwards to bring the running service up to match. Works on
-  local and SSH systems.
+  local and SSH systems. For a deployed image, use
+  [Image Updates History](docs/image-updates.md#review-deployment-and-rollback).
 - `whatthedock doctor` (see below) also flags any Compose file that is missing
   unmanaged keys its last backup still had.
 
@@ -284,12 +286,16 @@ and delete, so `Esc` closes it without changing anything.
 or `repo:tag` to pull directly. Registries using the standard v2 token (Bearer)
 or Basic authentication are supported. For a private image press `Ctrl+L` at the prompt
 to save a username and password for that registry in your OS keychain; it is used
-for tag listing and for every later pull from that registry. Leave both fields
-empty to remove a saved login.
+for tag listing and for Docker API pulls through the local socket or named pipe.
+Leave both fields empty to remove the login. On an SSH system, Docker pulls
+use the remote account's Docker credentials. See the
+[registry credential guide](docs/image-updates.md#registry-access) for how
+Image Updates resolves credentials.
 
 `i` shows the highlighted image's size, creation time, and layer history (the
-Dockerfile step behind each layer). `a` selects every unused item, so `a` then
-`d` prunes after the usual confirmation.
+Dockerfile step behind each layer). For images, `a` selects unused images
+eligible for deletion. Images held for rollback show **RETAINED** and stay
+out of the selection. Press `d` to review the deletion.
 
 In **Curate Docker networks** and **Curate Docker volumes**, `N` creates one. A
 network can optionally take a subnet (CIDR) and a gateway inside it; the default
@@ -415,6 +421,11 @@ over SSH, so nothing Docker-related needs to listen on the network. Key-based
 auth (or an agent) is the smoothest choice; if you use a password, the
 `keychain` mode keeps it in the OS keychain rather than `settings.json`.
 
+Image Updates uses the SSH account's Docker configuration and credential
+helpers for remote systems. The machine running WhatTheDock must be able to
+reach the registry over HTTPS. The remote Docker daemon downloads any layers
+needed for deployment.
+
 Settings live in your platform config directory. On Linux that is usually:
 
 ```text
@@ -524,7 +535,8 @@ activity, and problems.
   stack's running/stopped counts, summed CPU and memory, and a `⚠` for
   containers that need attention. Standalone containers come last.
 - **Attention row.** The bottom row names the containers that need attention
-  (dead, unhealthy, restarting, stopped), worst first.
+  (dead, unhealthy, restarting, stopped), worst first. An update summary
+  appears when updates are available. Click it or press `u` to open Image Updates.
 - **Graph style.** The `←` / `→` keys cycle the Graph style, and every style
   changes the CPU, memory and network columns of the list: `gauge` is a thin
   bar and `bars` a chunky bar (both show the latest value); `wave` is a smoothed
@@ -538,6 +550,7 @@ activity, and problems.
 | `s` | Sort by name, CPU, memory, or network (heaviest first); the highlight stays on its container |
 | `g` | Group by Compose stack / back to a flat list |
 | `p` | Jump to Problems |
+| `u` | Open Docker Image Updates |
 | `Esc` / `q` / `d` | Close Dashboard |
 
 Mouse wheel and click work where the terminal supports them.
@@ -548,15 +561,20 @@ Press `U` (or `Ctrl+K` → **Open Docker image updates**) to check the current s
 without pulling layers. Review OCI metadata, select one or more available
 updates, and approve the exact image digest before deployment. History shows
 the result and lets you restore a retained image when recovery is available.
-The Dashboard opens Image Updates with `u`.
+To deploy, select with `Space`, press `u` to review, and press `y` to
+confirm. From **History**, press `b` to review a rollback. Startup and
+periodic registry checks are opt-in under **Settings → Image Updates**.
 
 [Image update shortcuts, registry authentication, and rollback safety](docs/image-updates.md)
 
 ![Image Updates Center in the WhatTheDock demo](screenshots/image-updates.png)
 
+<a id="updates"></a>
+
 ## Application Updates
 
-WhatTheDock can check GitHub releases for application updates.
+**Settings → Maintenance → Check for update** checks GitHub for a new
+WhatTheDock release.
 
 When an update is available, it asks before installing. If you say yes, it
 downloads the matching release asset, verifies its signature, replaces the
@@ -620,8 +638,12 @@ go run -buildvcs=false ./cmd/whatthedock
 Run the demo from source:
 
 ```bash
-go run -buildvcs=false ./cmd/whatthedock --demo
+./start.sh --demo
 ```
+
+The launcher runs the current checkout. Use `./start.sh` for your configured
+Docker system, or run `go run -buildvcs=false ./cmd/whatthedock --demo`
+directly.
 
 Build a binary:
 
