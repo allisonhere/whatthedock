@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -85,14 +86,22 @@ func Load(dir string) ([]Entry, error) {
 	if err := json.Unmarshal(data, &index); err != nil {
 		return nil, err
 	}
-	for i := range index.Entries {
-		index.Entries[i].Status = normalizeStatus(index.Entries[i].Status)
+	kept := index.Entries[:0]
+	for _, entry := range index.Entries {
+		if validID(entry.ID) {
+			entry.Status = normalizeStatus(entry.Status)
+			kept = append(kept, entry)
+		}
 	}
+	index.Entries = kept
 	sortEntries(index.Entries)
 	return index.Entries, nil
 }
 
 func Read(dir, id string) (string, error) {
+	if !validID(id) {
+		return "", invalidIDError(id)
+	}
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New("compose catalog is unavailable without a settings path")
 	}
@@ -118,6 +127,9 @@ func Read(dir, id string) (string, error) {
 }
 
 func ReadFiles(dir, id string) ([]FileContent, error) {
+	if !validID(id) {
+		return nil, invalidIDError(id)
+	}
 	entry, ok, err := findEntry(dir, id)
 	if err != nil {
 		return nil, err
@@ -235,6 +247,9 @@ func SaveStack(dir, name, note, sourceSystem string, sourcePaths []string, files
 }
 
 func ReplaceStack(dir, id, note, sourceSystem string, sourcePaths []string, files []FileContent) (Entry, error) {
+	if !validID(id) {
+		return Entry{}, invalidIDError(id)
+	}
 	if strings.TrimSpace(dir) == "" {
 		return Entry{}, errors.New("compose catalog is unavailable without a settings path")
 	}
@@ -317,6 +332,9 @@ func ReplaceStack(dir, id, note, sourceSystem string, sourcePaths []string, file
 }
 
 func DuplicateAsDraft(dir, id string) (Entry, error) {
+	if !validID(id) {
+		return Entry{}, invalidIDError(id)
+	}
 	source, ok, err := findEntry(dir, id)
 	if err != nil {
 		return Entry{}, err
@@ -412,6 +430,9 @@ func SetGitSource(dir, id, url, file string) error {
 func StripNoteHeader(content string) string { return removeNoteHeader(content) }
 
 func UpdatePrimaryFile(dir, id, content string) error {
+	if !validID(id) {
+		return invalidIDError(id)
+	}
 	if strings.TrimSpace(content) == "" {
 		return errors.New("catalog entry content is empty")
 	}
@@ -467,6 +488,9 @@ func Rename(dir, id, name string) error {
 }
 
 func Delete(dir, id string) error {
+	if !validID(id) {
+		return invalidIDError(id)
+	}
 	entries, err := Load(dir)
 	if err != nil {
 		return err
@@ -621,6 +645,15 @@ func writeIndex(dir string, entries []Entry) error {
 	data = append(data, '\n')
 	return os.WriteFile(filepath.Join(dir, indexFileName), data, 0o600)
 }
+
+var validIDPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// validID reports whether id has the shape uniqueID produces. IDs are joined
+// into filesystem paths (and Delete removes entry directories), so anything
+// else — notably ".." from a hand-edited index.json — is refused.
+func validID(id string) bool { return validIDPattern.MatchString(id) }
+
+func invalidIDError(id string) error { return fmt.Errorf("invalid catalog entry id %q", id) }
 
 func templatePath(dir, id string) string {
 	return filepath.Join(dir, templatesDir, id+".yml")

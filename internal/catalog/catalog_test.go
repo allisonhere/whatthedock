@@ -310,3 +310,37 @@ func TestEntriesWithoutGitFieldsStillLoad(t *testing.T) {
 func contains(value, substr string) bool {
 	return strings.Contains(value, substr)
 }
+
+func TestLoadRejectsPathTraversalIDs(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "whatthedock", "compose-catalog")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	canary := filepath.Join(root, "whatthedock", "settings.json")
+	if err := os.WriteFile(canary, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	index := `{"entries":[{"id":"../..","name":"evil"},{"id":"ok-1","name":"fine"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "index.json"), []byte(index), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.ID == "../.." {
+			t.Fatal("Load returned a traversal ID")
+		}
+	}
+	if len(entries) != 1 || entries[0].ID != "ok-1" {
+		t.Fatalf("entries = %+v, want only ok-1", entries)
+	}
+	if err := Delete(dir, "../.."); err == nil {
+		t.Fatal("Delete accepted a traversal ID")
+	}
+	if _, err := os.Stat(canary); err != nil {
+		t.Fatalf("settings.json was removed: %v", err)
+	}
+}
