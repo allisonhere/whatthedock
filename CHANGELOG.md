@@ -10,6 +10,10 @@ only re-cut a build are folded into the nearest entry.
   Docker host to `podman` to use the detected Podman socket. `doctor` labels
   Podman servers and explains how to start an inactive socket. See the
   [Podman guide](docs/podman.md).
+- `U` opens Image Updates from the main view. `u` is still Replicate.
+- `I` ignores image updates for the selected container, or the whole Compose
+  service, until you press `I` again. It works from the main view, Image
+  Updates, and the command palette.
 - Image Updates checks registry manifests for the running container's platform
   without downloading layers. The container tree, Inspector, and Dashboard
   show available updates and images already downloaded.
@@ -94,6 +98,18 @@ only re-cut a build are folded into the nearest entry.
   setting.
 
 ### Fixed
+- A hand-edited Compose catalog `index.json` with an ID like `../..` could
+  make Delete remove directories outside the catalog, including
+  `settings.json`. Catalog IDs that the app didn't generate are now refused.
+- Git import followed a repository's symlinked `compose.yml` to any local
+  file, and Git sync trusted the stored file path, which allowed `../`. Both
+  now read only regular files inside the clone.
+- The `podman` host shorthand picked a stopped socket's leftover file over a
+  live socket. It now picks the first socket that accepts a connection.
+- One network that couldn't be inspected emptied the whole Networks curator.
+  It is now skipped.
+- Paste placeholders for missing bind mounts could be created outside their
+  folder when a mount destination was `/..`.
 - An empty argument in a container's command was dropped when the command was
   shown or edited as text (`a "" b` became `a b`); it is quoted now so it
   round-trips.

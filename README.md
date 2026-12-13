@@ -2,25 +2,43 @@
 
 ![WHAT THE DOCK?! logo](assets/whatthedock.png)
 
-WhatTheDock is a terminal app for working with Docker containers and Compose
-stacks.
+> [![NEW: Podman support](https://img.shields.io/badge/NEW-Podman%20support-e5484d?style=for-the-badge)](docs/podman.md)
+> **WhatTheDock now runs on Podman.** Set a system's Docker host to `podman`
+> and everything works the same: browsing, logs, Compose, and image updates
+> with rollback. It's on `main` now and ships in the next release.
+> [Set it up in two minutes →](docs/podman.md)
 
-It is meant for the stuff you do all the time:
+**A fast, keyboard-driven terminal app for Docker and Podman.** See every
+container on every host and spot the broken ones. Fix them, update them
+safely, and get back to work without typing a single `docker` command.
 
-- see what is running
-- check logs and problems
-- start, stop, restart, edit, clone, delete, or recreate containers
-- check Docker images for updates, deploy reviewed digests, and roll back from history
-- manage local and remote Docker hosts
-- keep a small library of Compose files you can edit, save, and make live
-- yank a container's configuration on one host, switch hosts, and paste it
-  onto another (the Container Clipboard — see below)
-- gracefully shut down or reboot a host, right from the app
+### Why you'll like it
 
-It uses Docker's normal defaults. If `docker ps` works on your machine,
-`whatthedock` should have a decent shot at working too.
+- **Everything at a glance.** Containers grouped by Compose stack, live
+  CPU, memory, and network sparklines, and a Problems pane for anything
+  restarting, unhealthy, or dead. Optional AI analysis explains *why*.
+- **Safe image updates.** WhatTheDock checks registries without pulling
+  layers and shows exactly which digest you'll get. It deploys only what you
+  approved, verifies health, and keeps the old image so a rollback is one key
+  away. Press `U` to open Image Updates and `I` to silence containers you
+  don't care about.
+- **Edit without fear.** Create, edit, clone, and recreate containers and
+  Compose services from a form with a live YAML preview. Your Compose files
+  keep their comments, and every apply is backed up.
+- **All your hosts, one app.** Local Docker, local Podman, or any machine
+  over SSH (key, agent, or keychain password). Nothing listens on the
+  network.
+- **Move containers between hosts.** Yank a container's config on one host,
+  switch hosts, and paste it on another with the Container Clipboard.
+- **A Compose library.** Keep, tag, and archive your Compose files, import
+  them from Git, and make them live on any host.
+- **Housekeeping built in.** Curate unused images, networks, volumes, and
+  Compose files, and shut down or reboot a host gracefully.
 
-This is still an early project, but the main workflow is usable.
+If `docker ps` (or `podman ps`) works on your machine, `whatthedock` almost
+certainly does too. Try it with no Docker at all: `whatthedock --demo`.
+
+It's still a young project, but the main workflow is solid.
 
 ## Screenshots
 
@@ -53,6 +71,14 @@ This is still an early project, but the main workflow is usable.
 
 </td>
 </tr>
+<tr>
+<td colspan="2">
+
+**Image Updates: review, deploy, roll back**
+![Image Updates center listing available updates with digests, ages, and status](screenshots/image-updates.png)
+
+</td>
+</tr>
 </table>
 
 ## Install
@@ -76,6 +102,13 @@ Build from source:
 
 ```bash
 go install github.com/allisonhere/whatthedock/cmd/whatthedock@latest
+```
+
+To get the newest features before they're released (including Podman
+support), build from `main`:
+
+```bash
+go install github.com/allisonhere/whatthedock/cmd/whatthedock@main
 ```
 
 Run it:
