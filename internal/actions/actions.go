@@ -93,7 +93,7 @@ func Catalog(selected *domain.Container) []Command {
 		{ID: Clone, Name: "Clone container or Compose service under a new name", Shortcut: "C", Aliases: []string{"duplicate", "copy container"}, Enabled: hasContainer, Category: "Container Management"},
 		{ID: Yank, Name: "Yank container configuration (Container Clipboard)", Shortcut: "y", Aliases: []string{"clipboard", "copy container config", "migrate"}, Enabled: hasContainer, Category: "Container Management"},
 		{ID: Paste, Name: "Paste yanked container onto this host (Container Clipboard)", Shortcut: "P", Aliases: []string{"clipboard", "deploy yanked", "migrate"}, Enabled: true, Category: "Container Management"},
-		{ID: OpenImageUpdates, Name: "Open Docker image updates", Enabled: true, Category: "Docker Resources"},
+		{ID: OpenImageUpdates, Name: "Open Docker image updates", Shortcut: "U", Enabled: true, Category: "Docker Resources"},
 		{ID: CheckSelectedImage, Name: "Check selected container for image updates", Enabled: hasContainer, Category: "Docker Resources"},
 		{ID: CheckSystemImages, Name: "Check all images on current system", Enabled: true, Category: "Docker Resources"},
 		{ID: ReviewImageUpdates, Name: "Review available image updates", Enabled: true, Category: "Docker Resources"},

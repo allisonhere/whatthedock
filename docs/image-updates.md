@@ -1,6 +1,6 @@
 # Docker image updates
 
-Open **Docker image updates** from the command palette (`Ctrl+K`). The first visit checks the current Docker system. Open **All Images** for up-to-date, pinned, and unchecked rows. **Errors** shows registry and platform failures. The container tree marks available (`↑`), downloaded (`↓`), current (`✓`), pinned (`◇`), ignored or local (`–`), unchecked or unknown (`?`), and failed (`!`) images. The Inspector shows the last successful check and image identities. The Dashboard opens Image Updates with `u`.
+Press `U` in the main view, or open **Docker image updates** from the command palette (`Ctrl+K`). The first visit checks the current Docker system. Open **All Images** for up-to-date, pinned, and unchecked rows. **Errors** shows registry and platform failures. The container tree marks available (`↑`), downloaded (`↓`), current (`✓`), pinned (`◇`), ignored or local (`–`), unchecked or unknown (`?`), and failed (`!`) images. The Inspector shows the last successful check and image identities. The Dashboard opens Image Updates with `u`.
 
 | Key | In Image Updates |
 | --- | --- |
@@ -19,7 +19,7 @@ Open **Docker image updates** from the command palette (`Ctrl+K`). The first vis
 | `b` | Review a rollback from History |
 | `F` | Show the current system or all systems in History |
 
-The command palette also checks the selected container, checks the whole system, reviews available updates, updates a selected container or Compose stack, and opens history. Select an available image and press `u` inside Image Updates for digest-bound deployment. The main container view's `u` still opens Replicate with its existing pull-and-recreate behavior.
+The command palette also checks the selected container, checks the whole system, reviews available updates, updates a selected container or Compose stack, and opens history. Select an available image and press `u` inside Image Updates for digest-bound deployment. The main container view's `u` still opens Replicate with its existing pull-and-recreate behavior; `U` opens Image Updates.
 
 ## Registry access
 

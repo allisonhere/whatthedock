@@ -194,6 +194,21 @@ func TestImageUpdatesLayoutsAndExistingKey(t *testing.T) {
 	if next.(Model).overlay != overlayReplicate {
 		t.Fatal("main u no longer opens Replicate")
 	}
+	next, _ = legacy.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("U")})
+	if next.(Model).overlay != overlayImageUpdates {
+		t.Fatal("main U does not open Image Updates")
+	}
+	dashboard := testModelWithSelectedContainer()
+	dashboard.overlay = overlayDashboard
+	next, _ = dashboard.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("U")})
+	if next.(Model).overlay != overlayImageUpdates {
+		t.Fatal("Dashboard U does not open Image Updates")
+	}
+	for _, item := range actions.Catalog(nil) {
+		if item.ID == actions.OpenImageUpdates && item.Shortcut != "U" {
+			t.Fatalf("palette shortcut for image updates = %q, want U", item.Shortcut)
+		}
+	}
 	legacy.commandFilter = "open docker image updates"
 	if commands := legacy.filteredCommands(); len(commands) != 1 || commands[0].ID != actions.OpenImageUpdates {
 		t.Fatalf("palette did not find the update center: %+v", commands)

@@ -128,7 +128,8 @@ That is usually faster than remembering every key.
 | `y` | Yank the selected container's configuration (Container Clipboard) |
 | `P` | Paste the yanked container onto the current host |
 | `D` | Delete the selected container/service; on a stack row, delete the whole stack |
-| `u` | Replicate with the existing pull-and-recreate flow. Open Docker image updates from the palette to review and deploy an exact digest. |
+| `u` | Replicate with the existing pull-and-recreate flow |
+| `U` | Open Docker Image Updates to review and deploy an exact digest |
 | `e` | Open a shell in the selected running container |
 | `c` | Copy selected details |
 | `o` | Open a selected port, mount, or Compose path |
@@ -542,7 +543,7 @@ Mouse wheel and click work where the terminal supports them.
 
 ## Docker Image Updates
 
-Use `Ctrl+K` → **Open Docker image updates** to check the current system
+Press `U` (or `Ctrl+K` → **Open Docker image updates**) to check the current system
 without pulling layers. Review OCI metadata, select one or more available
 updates, and approve the exact image digest before deployment. History shows
 the result and lets you restore a retained image when recovery is available.

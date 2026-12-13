@@ -2623,6 +2623,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if selected := m.selectedContainer(); selected != nil {
 			m.overlay = overlayReplicate
 		}
+	case "U":
+		// Shift of Replicate's u: the reviewed, digest-bound alternative
+		// to pull-and-recreate.
+		return m.openImageUpdates(0)
 	case "C":
 		if selected := m.selectedContainer(); selected != nil {
 			m.openCloneOverlay()
@@ -2798,7 +2802,7 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case overlayDashboard:
 		switch msg.String() {
-		case "u":
+		case "u", "U":
 			return m.openImageUpdates(0)
 		case "esc", "q", "d":
 			m.overlay = overlayNone

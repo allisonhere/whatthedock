@@ -42,6 +42,7 @@ var helpSections = []helpSection{
 			{"P", "Container Clipboard: paste the yanked container onto this host"},
 			{"D", "delete selected container/service; stack row deletes stack + file"},
 			{"u", "replicate: pull latest image and recreate in place"},
+			{"U", "open Docker Image Updates: review and deploy exact digests, with rollback"},
 			{"c", "copy selected detail; inspector focus copies current row; Logs focus copies visible log lines"},
 			{"o", "open selected port, mount, or compose path"},
 			{"e", "open shell in selected running container"},
