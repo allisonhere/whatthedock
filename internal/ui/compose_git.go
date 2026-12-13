@@ -70,7 +70,7 @@ func findComposeFiles(dir string) ([]string, error) {
 			}
 			return nil
 		}
-		if !isComposeFileName(d.Name()) {
+		if !d.Type().IsRegular() || !isComposeFileName(d.Name()) {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, p)
@@ -112,7 +112,7 @@ func (m Model) importGitComposeFileCmd(dir, source, url string) tea.Cmd {
 	catalogDir := m.catalogDir
 	return func() tea.Msg {
 		defer os.RemoveAll(dir)
-		content, err := os.ReadFile(filepath.Join(dir, source))
+		content, err := readCloneFile(dir, source)
 		if err != nil {
 			return composeCatalogImportMsg{err: err}
 		}
@@ -303,7 +303,7 @@ func gitUpdateCheckCmd(entry catalog.Entry) tea.Cmd {
 			return composeGitUpdateMsg{entry: entry, err: err}
 		}
 		defer os.RemoveAll(dir)
-		data, err := os.ReadFile(filepath.Join(dir, entry.GitFile))
+		data, err := readCloneFile(dir, entry.GitFile)
 		if err != nil {
 			return composeGitUpdateMsg{entry: entry, err: fmt.Errorf("%s is no longer in %s", entry.GitFile, entry.GitURL)}
 		}
@@ -378,4 +378,34 @@ func (m Model) composeGitUpdateLines(renderer tideui.Renderer, width int) []stri
 			tideui.SoftHint{Key: "esc", Label: "cancel"},
 		),
 	}
+}
+
+// readCloneFile reads rel from inside the cloned repository at dir. It
+// refuses absolute or escaping paths, symlinked files or directories that
+// resolve outside the clone, and anything that is not a regular file, so a
+// hostile repository (or a hand-edited catalog GitFile) can't make an import
+// or sync read a local file.
+func readCloneFile(dir, rel string) ([]byte, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("compose file %q is outside the repository", rel)
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	path, err := filepath.EvalSymlinks(filepath.Join(dir, rel))
+	if err != nil {
+		return nil, err
+	}
+	if inside, err := filepath.Rel(root, path); err != nil || !filepath.IsLocal(inside) {
+		return nil, fmt.Errorf("compose file %q resolves outside the repository", rel)
+	}
+	info, err := os.Lstat(filepath.Join(dir, rel))
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("compose file %q is not a regular file", rel)
+	}
+	return os.ReadFile(path)
 }
