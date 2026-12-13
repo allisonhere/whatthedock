@@ -719,7 +719,13 @@ func (p *LocalProvider) Networks(ctx context.Context) ([]domain.Network, error) 
 	for _, item := range items {
 		inspect, err := p.cli.NetworkInspect(ctx, item.ID, networktypes.InspectOptions{Verbose: true})
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// A network can vanish between List and Inspect, and some
+			// restricted/rootless hosts refuse inspect on system networks;
+			// one unreadable network shouldn't blank the whole list.
+			continue
 		}
 		subnet := ""
 		if len(inspect.IPAM.Config) > 0 {
