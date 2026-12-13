@@ -308,7 +308,7 @@ func sanitizePathSegment(value string) string {
 	value = strings.Trim(value, "/")
 	value = strings.ReplaceAll(value, "/", "-")
 	value = strings.TrimSpace(value)
-	if value == "" {
+	if value == "" || value == "." || value == ".." {
 		return "mount"
 	}
 	return value
