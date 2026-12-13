@@ -1,0 +1,184 @@
+package watch
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/opencontainers/go-digest"
+
+	"github.com/allisonhere/whatthedock/internal/app"
+	"github.com/allisonhere/whatthedock/internal/config"
+	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/imageupdates"
+	"github.com/allisonhere/whatthedock/internal/notify"
+	"github.com/allisonhere/whatthedock/internal/registry"
+)
+
+// fakeProvider implements only what the watcher calls; the embedded nil
+// interface panics if anything else is used.
+type fakeProvider struct {
+	app.Provider
+	events     chan domain.ContainerEvent
+	containers []domain.Container
+	inspect    domain.Container
+}
+
+func (f *fakeProvider) Host() domain.Host { return domain.Host{ID: "local", Name: "local"} }
+func (f *fakeProvider) Events(context.Context) (<-chan domain.ContainerEvent, error) {
+	return f.events, nil
+}
+func (f *fakeProvider) Snapshot(context.Context) (domain.Snapshot, error) {
+	return domain.BuildSnapshot(f.Host(), f.containers, time.Now()), nil
+}
+func (f *fakeProvider) Container(context.Context, domain.ResourceID) (domain.Container, error) {
+	return f.inspect, nil
+}
+func (f *fakeProvider) Close() error { return nil }
+
+type sink struct {
+	mu   sync.Mutex
+	msgs []notify.Message
+}
+
+func (s *sink) send(_ context.Context, _ config.NotificationSettings, msg notify.Message) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.msgs = append(s.msgs, msg)
+	return nil
+}
+
+func (s *sink) kinds() map[string][]notify.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string][]notify.Message{}
+	for _, m := range s.msgs {
+		out[m.Kind] = append(out[m.Kind], m)
+	}
+	return out
+}
+
+func testWatcher(t *testing.T, settings config.Settings, out *sink) *systemWatcher {
+	t.Helper()
+	settings.Notifications.WebhookURL = "https://example.invalid/hook"
+	deps := Deps{
+		SettingsPath: t.TempDir() + "/settings.json",
+		LoadSettings: func(string) (config.Settings, error) { return settings, nil },
+		Notify:       out.send,
+	}
+	deps.defaults()
+	st, _ := loadState("")
+	return &systemWatcher{deps: deps, system: config.System{ID: "local", Name: "local", Kind: "local"}, state: st}
+}
+
+func available(id domain.ResourceID, manifest string) imageupdates.Result {
+	return imageupdates.Result{Container: id, State: imageupdates.Available, Remote: registry.Manifest{PlatformManifest: digest.Digest(manifest)}}
+}
+
+func TestCheckImagesNotifiesNewVersionsOnceAndDeploysAutoContainers(t *testing.T) {
+	web := domain.Container{ID: domain.ResourceID{Host: "local", ID: "w"}, Name: "web", State: domain.StateRunning}
+	db := domain.Container{ID: domain.ResourceID{Host: "local", ID: "d"}, Name: "db", State: domain.StateRunning}
+	provider := &fakeProvider{containers: []domain.Container{web, db}}
+	var settings config.Settings
+	settings.ImageUpdates.AutoUpdateContainers = "local/web"
+	out := &sink{}
+	w := testWatcher(t, settings, out)
+	var deployed [][]string
+	w.deps.Deploy = func(_ context.Context, _ app.Provider, _ config.System, _ config.Settings, plans []imageupdates.Plan) []imageupdates.Record {
+		var names []string
+		var records []imageupdates.Record
+		for _, p := range plans {
+			names = append(names, p.Name)
+			records = append(records, imageupdates.Record{Plan: p, Result: imageupdates.Succeeded})
+		}
+		deployed = append(deployed, names)
+		return records
+	}
+	manifest := "sha256:" + strings.Repeat("a", 64)
+	check := func(context.Context, app.Provider, []domain.Container, imageupdates.Options) map[domain.ResourceID]imageupdates.Result {
+		return map[domain.ResourceID]imageupdates.Result{web.ID: available(web.ID, manifest), db.ID: available(db.ID, manifest)}
+	}
+
+	w.checkImages(context.Background(), provider, check)
+	w.checkImages(context.Background(), provider, check)
+
+	got := out.kinds()
+	if len(got["update"]) != 1 || got["update"][0].Body != "db" {
+		t.Fatalf("update notifications = %+v, want one listing only db (web is auto-updated)", got["update"])
+	}
+	if len(deployed) != 2 || len(deployed[0]) != 1 || deployed[0][0] != "web" {
+		t.Fatalf("deployed = %v, want only web each check", deployed)
+	}
+	if len(got["autoupdate"]) != 2 || !strings.Contains(got["autoupdate"][0].Title, "successful: web") {
+		t.Fatalf("autoupdate notifications = %+v", got["autoupdate"])
+	}
+
+	newer := "sha256:" + strings.Repeat("b", 64)
+	w.checkImages(context.Background(), provider, func(context.Context, app.Provider, []domain.Container, imageupdates.Options) map[domain.ResourceID]imageupdates.Result {
+		return map[domain.ResourceID]imageupdates.Result{db.ID: available(db.ID, newer)}
+	})
+	if got := out.kinds()["update"]; len(got) != 2 {
+		t.Fatalf("a newer version should notify again: %+v", got)
+	}
+}
+
+func TestStatePersistsAcrossRestarts(t *testing.T) {
+	path := t.TempDir() + "/watch-state.json"
+	s, _ := loadState(path)
+	if !s.markNotified("local/db", "v1") {
+		t.Fatal("first mark should be new")
+	}
+	if err := s.save(path); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := loadState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.markNotified("local/db", "v1") {
+		t.Fatal("reloaded state forgot the notified version")
+	}
+}
+
+func TestSessionAlertsUnexpectedDieAndRespectsMute(t *testing.T) {
+	old := dieVerifyDelay
+	dieVerifyDelay = 10 * time.Millisecond
+	t.Cleanup(func() { dieVerifyDelay = old })
+
+	for _, muted := range []bool{false, true} {
+		var settings config.Settings
+		settings.Notifications.MuteProblems = muted
+		out := &sink{}
+		w := testWatcher(t, settings, out)
+		provider := &fakeProvider{events: make(chan domain.ContainerEvent), inspect: domain.Container{State: domain.StateExited, Status: "Exited (2)"}}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { w.session(ctx, provider); close(done) }()
+		provider.events <- domain.ContainerEvent{ID: domain.ResourceID{Host: "local", ID: "c1"}, Action: "die", Name: "radarr"}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && len(out.kinds()["problem"]) == 0 && !muted {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if muted {
+			time.Sleep(100 * time.Millisecond)
+		}
+		close(provider.events)
+		<-done
+		cancel()
+		problems := out.kinds()["problem"]
+		if muted && len(problems) != 0 {
+			t.Fatalf("muted problems still notified: %+v", problems)
+		}
+		if !muted && (len(problems) != 1 || !strings.Contains(problems[0].Title, "radarr stopped unexpectedly")) {
+			t.Fatalf("problems = %+v", problems)
+		}
+	}
+}
+
+func TestHeadlessSkipsPasswordPromptSystems(t *testing.T) {
+	if Headless(config.System{Kind: "ssh", SSHAuth: "password"}) || !Headless(config.System{Kind: "ssh", SSHAuth: "keychain"}) || !Headless(config.System{Kind: "local"}) {
+		t.Fatal("Headless classification wrong")
+	}
+}

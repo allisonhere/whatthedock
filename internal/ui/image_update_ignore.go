@@ -32,27 +32,10 @@ func containerIgnoreKeys(target domain.Container, all []domain.Container) []stri
 // unignoring re-checks the affected containers.
 func (m *Model) toggleContainerImageIgnore(target domain.Container) tea.Cmd {
 	policy := &m.settings.ImageUpdates
-	existing := strings.Fields(policy.IgnoredContainers)
-	set := make(map[string]bool, len(existing))
-	for _, key := range existing {
-		set[key] = true
-	}
 	all := m.snapshotContainers()
 	keys := containerIgnoreKeys(target, all)
-	ignoring := !set[imageupdates.ContainerPolicyKey(target)]
-	for _, key := range keys {
-		if ignoring && !set[key] {
-			existing = append(existing, key)
-		}
-		set[key] = ignoring
-	}
-	kept := existing[:0]
-	for _, key := range existing {
-		if set[key] {
-			kept = append(kept, key)
-		}
-	}
-	policy.IgnoredContainers = strings.Join(kept, " ")
+	var ignoring bool
+	policy.IgnoredContainers, ignoring = toggleKeyList(policy.IgnoredContainers, imageupdates.ContainerPolicyKey(target), keys)
 	m.settingsDraft.ImageUpdates.IgnoredContainers = policy.IgnoredContainers
 	m.saveSettings()
 
@@ -95,4 +78,29 @@ func (m *Model) toggleContainerImageIgnore(target domain.Container) tea.Cmd {
 	}
 	m.status, m.statusErr = "image updates ignored for "+name+" (I again to undo)", false
 	return nil
+}
+
+// toggleKeyList flips keys in a space-separated list. They are all added
+// when primary is absent and all removed when it is present; on reports
+// the new state. Existing order is kept.
+func toggleKeyList(list, primary string, keys []string) (string, bool) {
+	existing := strings.Fields(list)
+	set := make(map[string]bool, len(existing))
+	for _, key := range existing {
+		set[key] = true
+	}
+	on := !set[primary]
+	for _, key := range keys {
+		if on && !set[key] {
+			existing = append(existing, key)
+		}
+		set[key] = on
+	}
+	kept := existing[:0]
+	for _, key := range existing {
+		if set[key] {
+			kept = append(kept, key)
+		}
+	}
+	return strings.Join(kept, " "), on
 }

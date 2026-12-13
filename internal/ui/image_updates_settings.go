@@ -22,6 +22,7 @@ func imageUpdateSettingsRows(s config.ImageUpdateSettings) []settingsRow {
 		{label: "Ignored images", value: emptyAs(s.IgnoredImages, "(none)"), kind: settingsRowText},
 		{label: "Ignored containers", value: emptyAs(s.IgnoredContainers, "(none)"), kind: settingsRowText},
 		{label: "Ignored digests", value: emptyAs(s.IgnoredDigests, "(none)"), kind: settingsRowText},
+		{label: "Auto-update containers", value: emptyAs(s.AutoUpdateContainers, "(none)"), kind: settingsRowText},
 	}
 }
 
@@ -43,6 +44,8 @@ func imageUpdateSettingField(s *config.ImageUpdateSettings, label string) *strin
 		return &s.IgnoredDigests
 	case "Ignored containers":
 		return &s.IgnoredContainers
+	case "Auto-update containers":
+		return &s.AutoUpdateContainers
 	default:
 		return nil
 	}

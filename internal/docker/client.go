@@ -510,10 +510,11 @@ func FromEventMessage(host domain.HostID, msg events.Message) domain.ContainerEv
 		eventTime = time.Unix(0, msg.TimeNano)
 	}
 	return domain.ContainerEvent{
-		ID:     domain.ResourceID{Host: host, ID: msg.Actor.ID},
-		Action: string(msg.Action),
-		Name:   msg.Actor.Attributes["name"],
-		Time:   eventTime,
+		ID:       domain.ResourceID{Host: host, ID: msg.Actor.ID},
+		Action:   string(msg.Action),
+		Name:     msg.Actor.Attributes["name"],
+		Time:     eventTime,
+		ExitCode: msg.Actor.Attributes["exitCode"],
 	}
 }
 

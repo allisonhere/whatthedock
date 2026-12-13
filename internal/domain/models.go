@@ -40,6 +40,8 @@ type ContainerEvent struct {
 	// in the actor attributes); empty otherwise.
 	Name string
 	Time time.Time
+	// ExitCode is the die event's exit code attribute, when present.
+	ExitCode string
 }
 
 type ContainerState string

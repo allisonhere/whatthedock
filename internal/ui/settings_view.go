@@ -67,6 +67,9 @@ func settingsLabelWidth(width int) int {
 
 // settingsHint is the one-line description shown under a setting.
 func settingsHint(row settingsRow) string {
+	if hint, ok := notificationSettingHint(row.label); ok {
+		return hint
+	}
 	switch row.label {
 	case "Automatic image checks":
 		return "check registry manifests periodically while WhatTheDock is open"
@@ -92,6 +95,8 @@ func settingsHint(row settingsRow) string {
 		return "space-separated repository@digest entries; press i in Image Updates to add or remove one"
 	case "Ignored containers":
 		return "space-separated system/name pairs, such as local/redis"
+	case "Auto-update containers":
+		return "system/name pairs that `whatthedock watch` updates automatically; press O on a container to add or remove it"
 
 	case "Graph style":
 		return "how CPU, memory and network history is drawn: wave, blocks, braille, bars or gauge"

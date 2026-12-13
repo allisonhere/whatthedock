@@ -21,6 +21,11 @@ type ImageUpdateSettings struct {
 	IgnoredImages       string `json:"ignoredImages,omitempty"`
 	IgnoredContainers   string `json:"ignoredContainers,omitempty"`
 	IgnoredDigests      string `json:"ignoredDigests,omitempty"`
+	// AutoUpdateContainers lists "<system>/<container>" keys (same form as
+	// IgnoredContainers) that `whatthedock watch` deploys automatically when
+	// an update is found. Deployments use the normal verified path: digest
+	// pinning, health verification, and automatic rollback.
+	AutoUpdateContainers string `json:"autoUpdateContainers,omitempty"`
 }
 
 func updateDuration(value string, fallback, low, high time.Duration) time.Duration {

@@ -21,6 +21,7 @@ const (
 	ImageUpdateHistory     ID = "imageupdatehistory"
 	RollbackImageUpdate    ID = "rollbackimageupdate"
 	IgnoreContainerUpdates ID = "ignorecontainerupdates"
+	AutoUpdateContainer    ID = "autoupdatecontainer"
 	Edit                   ID = "edit"
 	ShowDashboard          ID = "dashboard"
 	Refresh                ID = "refresh"
@@ -104,6 +105,7 @@ func Catalog(selected *domain.Container) []Command {
 		{ID: ImageUpdateHistory, Name: "View image update history", Enabled: true, Category: "Docker Resources"},
 		{ID: RollbackImageUpdate, Name: "Roll back container image update", Enabled: true, Category: "Docker Resources"},
 		{ID: IgnoreContainerUpdates, Name: "Ignore or unignore image updates for selected container", Shortcut: "I", Aliases: []string{"mute updates", "hide update", "skip updates"}, Enabled: hasContainer, Category: "Docker Resources"},
+		{ID: AutoUpdateContainer, Name: "Turn automatic image updates on or off for selected container", Shortcut: "O", Aliases: []string{"auto update", "autoupdate", "watchtower", "unattended"}, Enabled: hasContainer, Category: "Docker Resources"},
 		{ID: CurateImages, Name: "Curate Docker images", Shortcut: "", Aliases: []string{"images", "unused images", "prune images", "cleanup images"}, Enabled: true, Category: "Docker Resources"},
 		{ID: CurateNetworks, Name: "Curate Docker networks", Shortcut: "", Aliases: []string{"networks", "unused networks", "prune networks", "address pool", "cleanup networks"}, Enabled: true, Category: "Docker Resources"},
 		{ID: CurateVolumes, Name: "Curate Docker volumes", Shortcut: "", Aliases: []string{"volumes", "unused volumes", "prune volumes", "cleanup volumes"}, Enabled: true, Category: "Docker Resources"},

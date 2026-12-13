@@ -354,6 +354,10 @@ func (m Model) handleImageUpdatesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			cmd := m.toggleContainerImageIgnore(entries[clamp(state.cursor, 0, len(entries)-1)].container)
 			return m, cmd
 		}
+	case "O":
+		if len(entries) > 0 {
+			m.toggleContainerAutoUpdate(entries[clamp(state.cursor, 0, len(entries)-1)].container)
+		}
 	}
 	state.cursor = clamp(state.cursor, 0, max(0, len(entries)-1))
 	return m, nil
@@ -596,6 +600,9 @@ func (m *Model) loadImageReleaseNotes(entry imageUpdateEntry) tea.Cmd {
 
 func (m Model) imageNotesDetails(entry imageUpdateEntry) []string {
 	rows := imageUpdateDetails(entry)
+	if m.autoUpdateEnabled(entry.container) {
+		rows = append(rows[:3:3], append([]string{"Auto-update   on (whatthedock watch)"}, rows[3:]...)...)
+	}
 	if entry.result.Remote.PlatformManifest == "" {
 		return rows
 	}

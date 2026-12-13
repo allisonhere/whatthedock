@@ -2,10 +2,7 @@ package ui
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -13,7 +10,6 @@ import (
 	"github.com/allisonhere/whatthedock/internal/actions"
 	"github.com/allisonhere/whatthedock/internal/domain"
 	"github.com/allisonhere/whatthedock/internal/imageupdates"
-	"github.com/allisonhere/whatthedock/internal/registry"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -48,13 +44,7 @@ type imageUpdateHistoryMsg struct {
 }
 
 func (m Model) imageSystemKey() string {
-	system := m.activeSystemConfig()
-	endpoint := system.DockerHost
-	if live, ok := m.provider.(interface{ DockerEndpoint() string }); ok && system.Kind != "ssh" {
-		endpoint = live.DockerEndpoint()
-	}
-	data := strings.Join([]string{system.Kind, string(m.provider.Host().ID), endpoint, system.SSHHost, system.SSHUser, system.SSHPort, system.RemoteSocket}, "\x00")
-	return fmt.Sprintf("%s/%x", m.provider.Host().ID, sha256.Sum256([]byte(data)))
+	return ImageSystemKey(m.provider, m.activeSystemConfig())
 }
 
 func (m Model) deploymentBackend() (imageDeploymentBackend, bool) {
@@ -66,10 +56,7 @@ func (m Model) imageUpdateStore() imageupdates.Store {
 	if m.imageUpdates.demoStore != nil {
 		return *m.imageUpdates.demoStore
 	}
-	if m.settingsPath == "" {
-		return imageupdates.Store{}
-	}
-	return imageupdates.Store{Directory: filepath.Join(filepath.Dir(m.settingsPath), "image-update-history")}
+	return ImageUpdateStore(m.settingsPath)
 }
 
 func (m Model) loadImageHistory() tea.Cmd {
@@ -118,63 +105,19 @@ func (m *Model) prepareImagePlans(ids map[domain.ResourceID]bool) tea.Cmd {
 	if m.imageUpdates.cancel != nil || m.imageDeploymentActive() {
 		return nil
 	}
-	key := m.imageSystemKey()
-	var plans []imageupdates.Plan
-	services := map[string]bool{}
-	for _, ctr := range m.snapshotContainers() {
-		check := m.imageUpdateResult(ctr)
-		if !ids[ctr.ID] || !check.Eligible() {
-			continue
-		}
-		plan := imageupdates.Plan{System: key, SystemName: m.provider.Host().Name, Name: ctr.DisplayName(), Project: ctr.Compose.Project, Service: ctr.Compose.Service, Check: check,
-			Members: []imageupdates.Member{{ID: ctr.ID}}}
-		if plan.Project != "" {
-			service := plan.Project + "/" + plan.Service
-			if services[service] {
-				continue
-			}
-			services[service] = true
-		}
-		plans = append(plans, plan)
-	}
+	plans := BuildImagePlans(m.imageSystemKey(), m.provider.Host().Name, m.snapshotContainers(), m.imageUpdateResult,
+		func(ctr domain.Container) bool { return ids[ctr.ID] })
 	if len(plans) == 0 {
 		m.status, m.statusErr = "select an available image update first", true
 		return nil
 	}
-	sort.SliceStable(plans, func(i, j int) bool { return plans[i].Name < plans[j].Name })
 	m.imageUpdates.generation++
 	epoch, generation := m.systemEpoch, m.imageUpdates.generation
 	ctx, cancel := context.WithCancel(context.Background())
 	m.imageUpdates.deployment = imageDeploymentViewState{preparing: true, cancel: cancel}
 	return func() tea.Msg {
 		defer cancel()
-		request, stop := context.WithTimeout(ctx, 10*time.Second)
-		daemon, daemonErr := backend.UpdateSystemIdentity(request)
-		stop()
-		for i, plan := range plans {
-			if daemonErr != nil || daemon == "" {
-				plans[i].Block = "Docker daemon identity could not be verified"
-				continue
-			}
-			plan.Daemon = daemon
-			if ctx.Err() != nil {
-				break
-			}
-			request, stop := context.WithTimeout(ctx, 30*time.Second)
-			prepared, err := backend.PrepareUpdate(request, plan)
-			stop()
-			if err != nil {
-				prepared = plan
-				prepared.Block = "workload configuration could not be captured"
-			} else if prepared.Block == "" {
-				before, e1 := registry.ParseReference(prepared.OriginalReference)
-				if len(prepared.Members) == 0 || prepared.Members[0].Image != plan.Check.RunningID || e1 != nil || before != plan.Check.Reference {
-					prepared.Block = "running image changed; check again"
-				}
-			}
-			plans[i] = prepared
-		}
-		return imagePlansMsg{epoch, generation, plans}
+		return imagePlansMsg{epoch, generation, PrepareImagePlans(ctx, backend, plans)}
 	}
 }
 
@@ -248,8 +191,7 @@ func (m *Model) runImageDeployment() tea.Cmd {
 	settings := m.settings.ImageUpdates
 	engine := imageupdates.Engine{
 		Backend: backend, Store: m.imageUpdateStore(),
-		Options: imageupdates.DeploymentOptions{RegistryTimeout: settings.Options().Timeout, HealthTimeout: settings.VerificationTimeout(),
-			Retention: settings.RetentionPeriod(), AutoRollback: !settings.DisableAutoRollback, ContinueOnError: d.continueOnError},
+		Options: ImageDeploymentOptions(settings, d.continueOnError),
 		Progress: func(p imageupdates.Progress) {
 			select {
 			case progress <- p:

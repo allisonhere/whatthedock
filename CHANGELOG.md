@@ -6,6 +6,18 @@ only re-cut a build are folded into the nearest entry.
 ## [Unreleased]
 
 ### Added
+- `whatthedock watch` runs in the background and sends alerts to ntfy, a
+  webhook (Gotify, Discord, Slack, Mattermost), or desktop notifications.
+  It alerts when a container stops unexpectedly (with its exit code and any
+  out-of-memory kill), becomes unhealthy, or is restart-looping, when a
+  system becomes unreachable, and once per new image version. Configure it
+  in Settings → Notifications, which can send a test notification.
+  `whatthedock install-service` writes a systemd user unit for it. See the
+  [watch guide](docs/watch.md).
+- Automatic image updates: `O` (main view, Image Updates, or the palette)
+  opts a container, or a whole Compose service, into updates that
+  `whatthedock watch` deploys through the verified path, with health checks
+  and automatic rollback.
 - Podman support through its Docker-compatible API. Set a local system's
   Docker host to `podman` to use the detected Podman socket. `doctor` labels
   Podman servers and explains how to start an inactive socket. See the
@@ -98,6 +110,10 @@ only re-cut a build are folded into the nearest entry.
   setting.
 
 ### Fixed
+- Image updates on Podman could fail with "workload changed after review".
+  Podman generates a new daemon ID every time its socket-activated service
+  restarts, and it restarts when idle, even mid-update. Podman systems are
+  now identified by host name and storage root.
 - A hand-edited Compose catalog `index.json` with an ID like `../..` could
   make Delete remove directories outside the catalog, including
   `settings.json`. Catalog IDs that the app didn't generate are now refused.

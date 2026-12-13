@@ -36,6 +36,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "install-desktop" {
 		os.Exit(installDesktopCommand(os.Stdout, os.Stderr))
 	}
+	// "watch" is the headless notifier/auto-updater; "install-service"
+	// writes the systemd user unit that runs it.
+	if len(os.Args) > 1 && os.Args[1] == "watch" {
+		os.Exit(runWatchCommand(os.Args[2:], os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "install-service" {
+		os.Exit(installServiceCommand(os.Stdout, os.Stderr))
+	}
 
 	demoMode := flag.Bool("demo", false, "run against WhatTheDock's built-in demo Docker environment")
 	showVersion := flag.Bool("version", false, "print version and exit")

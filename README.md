@@ -22,6 +22,10 @@ safely, and get back to work without typing a single `docker` command.
   approved, verifies health, and keeps the old image so a rollback is one key
   away. Press `U` to open Image Updates and `I` to silence containers you
   don't care about.
+- **Alerts and hands-off updates.** `whatthedock watch` runs in the
+  background and sends crash, health, and restart-loop alerts to ntfy, a
+  webhook, or your desktop. It also auto-updates the containers you opt in
+  with `O`, rolling back if the new image is unhealthy.
 - **Edit without fear.** Create, edit, clone, and recreate containers and
   Compose services from a form with a live YAML preview. Your Compose files
   keep their comments, and every apply is backed up.
@@ -165,6 +169,7 @@ That is usually faster than remembering every key.
 | `u` | Replicate with the existing pull-and-recreate flow |
 | `U` | Open Docker Image Updates to review and deploy an exact digest |
 | `I` | Ignore or unignore image updates for the selected container, removing its update indicator |
+| `O` | Turn automatic image updates on or off for the selected container (see [Watch](#alerts-and-automatic-updates)) |
 | `e` | Open a shell in the selected running container |
 | `c` | Copy selected details |
 | `o` | Open a selected port, mount, or Compose path |
@@ -603,6 +608,31 @@ periodic registry checks are opt-in under **Settings → Image Updates**.
 ![Image Updates Center in the WhatTheDock demo](screenshots/image-updates.png)
 
 <a id="updates"></a>
+
+## Alerts And Automatic Updates
+
+Run `whatthedock watch` in the background and WhatTheDock keeps an eye on
+your hosts when the app is closed:
+
+- a phone or desktop alert when a container crashes (with its exit code),
+  goes unhealthy, gets stuck in a restart loop, or a host drops off the
+  network;
+- one heads-up per new image version, not a nag every check;
+- **automatic updates** for the containers you pick with `O`, deployed
+  through the same verified path as Image Updates: the exact checked
+  digest, a health check afterwards, automatic rollback on failure.
+
+Alerts go to [ntfy](https://ntfy.sh), any webhook (Gotify, Discord, Slack,
+Mattermost), or desktop notifications. Set them up in Settings →
+**Notifications** and press **Send test notification**. Then make it a
+service:
+
+```bash
+whatthedock install-service
+systemctl --user enable --now whatthedock-watch
+```
+
+See the [watch guide](docs/watch.md) for details.
 
 ## Application Updates
 

@@ -222,6 +222,7 @@ type logViewState struct {
 
 type appSettings struct {
 	ImageUpdates     config.ImageUpdateSettings
+	Notifications    config.NotificationSettings
 	GraphStyle       graphStyle
 	GraphColor       graphColorMode
 	LogColor         logColorMode
@@ -322,6 +323,7 @@ const (
 	settingsActionViewAppLog
 	settingsActionViewChangelog
 	settingsActionOpenAbout
+	settingsActionTestNotification
 )
 
 type systemOverlayMode int
@@ -1295,6 +1297,7 @@ func defaultSettings() appSettings {
 
 func (s *appSettings) applyPersisted(persisted config.Settings) {
 	s.ImageUpdates = persisted.ImageUpdates
+	s.Notifications = persisted.Notifications
 	switch persisted.GraphStyle {
 	case "blocks":
 		s.GraphStyle = graphStyleBlocks
@@ -1384,6 +1387,7 @@ func (s appSettings) persisted() config.Settings {
 	startInDashboard := s.StartInDashboard
 	return config.Settings{
 		ImageUpdates:     s.ImageUpdates,
+		Notifications:    s.Notifications,
 		GraphStyle:       s.GraphStyle.String(),
 		GraphColor:       s.GraphColor.String(),
 		LogColor:         s.LogColor.String(),
@@ -1470,6 +1474,13 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		return m, nil
+	case notificationTestMsg:
+		if msg.err != nil {
+			m.status, m.statusErr = "test notification failed: "+msg.err.Error(), true
+		} else {
+			m.status, m.statusErr = "test notification sent", false
+		}
 		return m, nil
 	case imageCheckMsg:
 		m.acceptImageChecks(msg)
@@ -2632,6 +2643,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			cmd := m.toggleContainerImageIgnore(*selected)
 			return m, cmd
 		}
+	case "O":
+		if selected := m.selectedContainer(); selected != nil {
+			m.toggleContainerAutoUpdate(*selected)
+		}
 	case "C":
 		if selected := m.selectedContainer(); selected != nil {
 			m.openCloneOverlay()
@@ -3519,6 +3534,9 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		idx := clamp(m.settingsCursor, 0, len(rows)-1)
 		row := rows[idx]
 		switch row.action {
+		case settingsActionTestNotification:
+			m.status, m.statusErr = "sending test notification…", false
+			return m, testNotificationCmd(m.settingsDraft.Notifications)
 		case settingsActionCheckUpdate:
 			m.updateChecking = true
 			m.updateCheckErr = nil
@@ -3563,6 +3581,9 @@ func (m Model) settingsTextFieldValue(label string) string {
 	if field := imageUpdateSettingField(&m.settingsDraft.ImageUpdates, label); field != nil {
 		return *field
 	}
+	if field := notificationSettingField(&m.settingsDraft.Notifications, label); field != nil {
+		return *field
+	}
 	if label == "Registry concurrency" {
 		return strconv.Itoa(m.settingsDraft.ImageUpdates.Options().Concurrency)
 	}
@@ -3580,6 +3601,10 @@ func (m Model) settingsTextFieldValue(label string) string {
 
 func (m *Model) setSettingsTextFieldValue(label, value string) {
 	if field := imageUpdateSettingField(&m.settingsDraft.ImageUpdates, label); field != nil {
+		*field = strings.TrimSpace(value)
+		return
+	}
+	if field := notificationSettingField(&m.settingsDraft.Notifications, label); field != nil {
 		*field = strings.TrimSpace(value)
 		return
 	}
@@ -4391,6 +4416,11 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 	case actions.OpenImageUpdates, actions.CheckSelectedImage, actions.CheckSystemImages, actions.ReviewImageUpdates,
 		actions.UpdateSelectedImage, actions.UpdateStackImages, actions.UpdateChosenImages, actions.ImageUpdateHistory, actions.RollbackImageUpdate:
 		return m.imageUpdateCommand(id)
+	case actions.AutoUpdateContainer:
+		if selected := m.selectedContainer(); selected != nil {
+			m.toggleContainerAutoUpdate(*selected)
+		}
+		return m, nil
 	case actions.IgnoreContainerUpdates:
 		if selected := m.selectedContainer(); selected != nil {
 			cmd := m.toggleContainerImageIgnore(*selected)
@@ -4797,6 +4827,7 @@ func (m Model) settingsRows() []settingsRow {
 		rows = append(rows, settingsRow{label: "AI base URL", value: emptyAs(short(settings.AIBaseURL, 30), "(not set)"), kind: settingsRowText})
 	}
 	rows = append(rows, imageUpdateSettingsRows(settings.ImageUpdates)...)
+	rows = append(rows, notificationSettingsRows(settings.Notifications)...)
 	rows = append(rows,
 		settingsRow{label: "Diagnostics", kind: settingsRowSection},
 		settingsRow{label: "App log", value: settings.AppLog.String()},
@@ -4962,6 +4993,8 @@ func (m *Model) cycleSetting(index, direction int) {
 		m.settingsDraft.ImageUpdates.Startup = !m.settingsDraft.ImageUpdates.Startup
 	case "Auto rollback":
 		m.settingsDraft.ImageUpdates.DisableAutoRollback = !m.settingsDraft.ImageUpdates.DisableAutoRollback
+	case "Desktop notifications", "Notify on problems", "Notify on updates", "Notify on auto-updates":
+		toggleNotificationSetting(&m.settingsDraft.Notifications, row.label)
 
 	case "Graph style":
 		m.settingsDraft.GraphStyle = graphStyle(modIndex(int(m.settingsDraft.GraphStyle)+direction, 5))
