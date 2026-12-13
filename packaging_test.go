@@ -119,9 +119,68 @@ func TestRenderPKGBUILDRejectsInvalidInput(t *testing.T) {
 }
 
 func TestPackagingScriptsParse(t *testing.T) {
-	for _, script := range []string{"packaging/aur/render-pkgbuild.sh", "packaging/aur/publish-aur.sh", "packaging/homebrew/update.sh"} {
+	for _, script := range []string{"publish.sh", "release.sh", "packaging/aur/render-pkgbuild.sh", "packaging/aur/publish-aur.sh", "packaging/homebrew/render-formula.sh", "packaging/homebrew/publish-homebrew.sh"} {
 		if out, err := exec.Command("bash", "-n", script).CombinedOutput(); err != nil {
 			t.Errorf("%s: %v\n%s", script, err, out)
 		}
+	}
+}
+
+func writeChecksums(t *testing.T, tag string, skip string) string {
+	t.Helper()
+	var b strings.Builder
+	for i, target := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"} {
+		if target == skip {
+			continue
+		}
+		name := "whatthedock-" + tag + "-" + target
+		b.WriteString(strings.Repeat(string(rune('a'+i)), 64) + "  " + name + "\n")
+		b.WriteString(strings.Repeat("f", 64) + "  " + name + ".sig\n")
+	}
+	path := filepath.Join(t.TempDir(), "checksums.txt")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRenderHomebrewFormula(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "whatthedock.rb")
+	sums := writeChecksums(t, "v0.2.0", "")
+	if combined, err := exec.Command("bash", "packaging/homebrew/render-formula.sh", "--version", "v0.2.0", "--checksums", sums, "--output", out).CombinedOutput(); err != nil {
+		t.Fatalf("render failed: %v\n%s", err, combined)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formula := string(data)
+	for i, want := range []string{`version "0.2.0"`, strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)} {
+		if !strings.Contains(formula, want) {
+			t.Errorf("formula missing %q (#%d)", want, i)
+		}
+	}
+	// Each sha256 must sit under its own platform's URL, not a .sig's.
+	if strings.Contains(formula, strings.Repeat("f", 64)) || strings.Contains(formula, "@SHA256") {
+		t.Fatalf("formula has a signature hash or a leftover placeholder:\n%s", formula)
+	}
+	if strings.Index(formula, "darwin-arm64") > strings.Index(formula, strings.Repeat("b", 64)) {
+		t.Fatal("darwin-arm64 checksum is not under the darwin-arm64 URL")
+	}
+	if _, err := exec.LookPath("ruby"); err == nil {
+		if combined, err := exec.Command("ruby", "-c", out).CombinedOutput(); err != nil {
+			t.Fatalf("ruby -c: %v\n%s", err, combined)
+		}
+	}
+}
+
+func TestRenderHomebrewFormulaRequiresEveryPlatform(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "whatthedock.rb")
+	sums := writeChecksums(t, "v0.2.0", "darwin-arm64")
+	if combined, err := exec.Command("bash", "packaging/homebrew/render-formula.sh", "--version", "v0.2.0", "--checksums", sums, "--output", out).CombinedOutput(); err == nil {
+		t.Fatalf("render accepted checksums missing darwin-arm64:\n%s", combined)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("a formula was written despite the missing checksum")
 	}
 }

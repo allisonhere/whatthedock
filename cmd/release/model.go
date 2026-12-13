@@ -53,6 +53,10 @@ type model struct {
 	events  chan stepEvent
 	failed  bool
 
+	// published records each package channel's outcome after a release
+	// ("published" or "failed: ..."), keyed by publish.sh target.
+	published map[string]string
+
 	quitting bool
 }
 
@@ -100,6 +104,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
+
+	case publishDoneMsg:
+		return m.applyPublish(msg), nil
 
 	case tickMsg:
 		if m.events == nil {
@@ -277,6 +284,13 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "q", "esc", "enter", "ctrl+c":
 			m.quitting = true
 			return m, tea.Quit
+		}
+		if m.canPublish() {
+			for _, t := range publishTargets {
+				if msg.String() == t.key {
+					return m, m.startPublish(t.target)
+				}
+			}
 		}
 		return m, nil
 	}

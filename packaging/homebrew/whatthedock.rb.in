@@ -1,31 +1,31 @@
-# Homebrew formula for the allisonhere/homebrew-tap tap.
-# version and every sha256 are filled per release by
-# packaging/homebrew/update.sh <tag>; FILL_ME values are placeholders.
+# Generated from packaging/homebrew/whatthedock.rb.in by
+# packaging/homebrew/render-formula.sh. Edit the template in the
+# whatthedock repository, not this file.
 class Whatthedock < Formula
-  desc "Terminal UI for Docker, Compose and remote hosts"
+  desc "Keyboard-driven terminal UI for Docker, Podman and Compose"
   homepage "https://github.com/allisonhere/whatthedock"
-  version "0.1.40"
+  version "@VERSION@"
   license "MIT"
 
   on_macos do
     on_intel do
       url "https://github.com/allisonhere/whatthedock/releases/download/v#{version}/whatthedock-v#{version}-darwin-amd64"
-      sha256 "FILL_ME_DARWIN_AMD64"
+      sha256 "@SHA256_DARWIN_AMD64@"
     end
     on_arm do
       url "https://github.com/allisonhere/whatthedock/releases/download/v#{version}/whatthedock-v#{version}-darwin-arm64"
-      sha256 "FILL_ME_DARWIN_ARM64"
+      sha256 "@SHA256_DARWIN_ARM64@"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/allisonhere/whatthedock/releases/download/v#{version}/whatthedock-v#{version}-linux-amd64"
-      sha256 "FILL_ME_LINUX_AMD64"
+      sha256 "@SHA256_LINUX_AMD64@"
     end
     on_arm do
       url "https://github.com/allisonhere/whatthedock/releases/download/v#{version}/whatthedock-v#{version}-linux-arm64"
-      sha256 "FILL_ME_LINUX_ARM64"
+      sha256 "@SHA256_LINUX_ARM64@"
     end
   end
 

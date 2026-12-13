@@ -137,7 +137,18 @@ func (m model) runningView(width int) string {
 		} else {
 			lines = append(lines, renderer.Styles.StatusSuccess.Render(" release complete "))
 		}
-		lines = append(lines, "", renderer.RenderSoftHints(width-4, tideui.SoftHint{Key: "q/enter", Label: "quit"}))
+		hints := []tideui.SoftHint{}
+		if m.canPublish() {
+			for _, t := range publishTargets {
+				label := "publish " + t.label
+				if status := m.published[t.target]; status != "" {
+					label += " (" + status + ")"
+				}
+				hints = append(hints, tideui.SoftHint{Key: t.key, Label: label})
+			}
+		}
+		hints = append(hints, tideui.SoftHint{Key: "q/enter", Label: "quit"})
+		lines = append(lines, "", renderer.RenderSoftHints(width-4, hints...))
 	}
 	return renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
 }

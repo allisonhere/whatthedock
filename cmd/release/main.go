@@ -11,6 +11,10 @@
 //	go run ./cmd/release -genkey           # one-time: generate the release signing keypair
 //	go run ./cmd/release -auto             # no TUI: auto-versioned, unattended (see runAuto) — also ./release.sh
 //	go run ./cmd/release -auto -version=vX.Y.Z  # -auto with an explicit version instead of the auto-suggested one
+//	go run ./cmd/release -auto -aur -homebrew   # then publish packages via ./publish.sh (each asks before pushing)
+//
+// After an interactive release completes, the done screen offers "a" (AUR)
+// and "h" (Homebrew), which run ./publish.sh in the terminal.
 package main
 
 import (
@@ -26,8 +30,13 @@ func main() {
 	dryRun := false
 	auto := false
 	versionOverride := ""
+	var publish []string
 	for _, arg := range os.Args[1:] {
 		switch {
+		case arg == "-aur" || arg == "--aur":
+			publish = append(publish, "aur")
+		case arg == "-homebrew" || arg == "--homebrew":
+			publish = append(publish, "homebrew")
 		case arg == "-dry-run" || arg == "--dry-run":
 			dryRun = true
 		case arg == "-auto" || arg == "--auto":
@@ -56,6 +65,12 @@ func main() {
 		if err := runAuto(version, dryRun); err != nil {
 			fmt.Fprintln(os.Stderr, "release:", err)
 			os.Exit(1)
+		}
+		if len(publish) > 0 && !dryRun {
+			if err := runPublishAuto(version, publish); err != nil {
+				fmt.Fprintln(os.Stderr, "release: publishing:", err)
+				os.Exit(1)
+			}
 		}
 		return
 	}

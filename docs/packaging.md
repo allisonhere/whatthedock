@@ -19,10 +19,18 @@ command to run instead. Distro builds can set the command explicitly:
 go build -ldflags "-X 'github.com/allisonhere/whatthedock/internal/update.UpdatesManagedExternally=sudo apt upgrade whatthedock'" ./cmd/whatthedock
 ```
 
+## Quick path
+
+```sh
+./release.sh                      # cut the release; on the done screen press a (AUR) and/or h (Homebrew)
+./publish.sh all vX.Y.Z           # or publish later: aur | homebrew | all, add --dry-run to preview
+./release.sh -auto -aur -homebrew # unattended release, then both packages (each still asks before pushing)
+```
+
 ## 1. Cut the release
 
 ```sh
-go run ./cmd/release            # or ./release.sh for the unattended path
+./release.sh                    # same as go run ./cmd/release
 ```
 
 Check that the GitHub release has 4 binaries, 4 `.sig` files and the
@@ -43,8 +51,8 @@ This uses the same layout as TideMail (`packaging/aur/`):
 Publish (your AUR SSH key is the same one tide and tidemail use):
 
 ```sh
-packaging/aur/publish-aur.sh vX.Y.Z --dry-run   # render + show the diff, push nothing
-packaging/aur/publish-aur.sh vX.Y.Z             # same, then asks before pushing
+./publish.sh aur vX.Y.Z --dry-run   # render + show the diff, push nothing
+./publish.sh aur vX.Y.Z             # same, then asks before pushing
 ```
 
 The script:
@@ -74,20 +82,22 @@ cd /tmp/aur && makepkg --printsrcinfo > .SRCINFO && makepkg -f
 `aur_pkgbuild_test.go` covers the renderer, including that `makepkg` accepts
 its output.
 
-## 3. Homebrew tap
+## 3. Homebrew tap (`allisonhere/homebrew-tap`)
 
-One-time setup: create the public GitHub repo `allisonhere/homebrew-tap` and
-add an empty `Formula/` directory to it.
-
-For each release:
+`packaging/homebrew/` follows the AUR layout: `whatthedock.rb.in` is the
+template, and `render-formula.sh` fills the version and the four platform
+sha256s from the release's checksums file, refusing to write if any are
+missing.
 
 ```sh
-packaging/homebrew/update.sh vX.Y.Z  # fills version + the four sha256s
-git clone https://github.com/allisonhere/homebrew-tap.git /tmp/tap   # first time
-cp packaging/homebrew/whatthedock.rb /tmp/tap/Formula/whatthedock.rb
-cd /tmp/tap && git add Formula/whatthedock.rb
-git commit -m "whatthedock X.Y.Z" && git push
+./publish.sh homebrew vX.Y.Z --dry-run
+./publish.sh homebrew vX.Y.Z
 ```
+
+The script renders `Formula/whatthedock.rb` into a fresh clone of the tap,
+checks it with `ruby -c` when Ruby is installed, shows the diff, and pushes
+only after you confirm. The first time, it offers to create the public tap
+repo with `gh`.
 
 Users install it with:
 
