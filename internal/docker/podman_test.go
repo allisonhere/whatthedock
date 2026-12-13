@@ -71,3 +71,23 @@ func TestEngineVersion(t *testing.T) {
 		t.Fatal("IsPodmanVersion mismatch")
 	}
 }
+
+func TestResolvePodmanHostSkipsStaleSocket(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "stale.sock")
+	ln, err := net.Listen("unix", stale)
+	if err != nil {
+		t.Skip("unix sockets unavailable:", err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close() // socket file remains with nobody listening, like a stopped podman.socket
+	live := filepath.Join(dir, "live.sock")
+	ln2, err := net.Listen("unix", live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln2.Close()
+	if got := resolvePodmanHost([]string{stale, live}); got != "unix://"+live {
+		t.Fatalf("got %q, want the live socket", got)
+	}
+}

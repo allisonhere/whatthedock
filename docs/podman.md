@@ -24,7 +24,7 @@ Tested with rootless Podman 6.2.1. Podman 4.4 or newer is expected to work.
    podman
    ```
 
-   `podman` is a shorthand. WhatTheDock uses the first socket that exists
+   `podman` is a shorthand. WhatTheDock uses the first socket that accepts a connection
    out of `$XDG_RUNTIME_DIR/podman/podman.sock`,
    `/run/user/<uid>/podman/podman.sock`, and `/run/podman/podman.sock`. You
    can also enter an explicit URI such as

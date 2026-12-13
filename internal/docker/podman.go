@@ -2,9 +2,11 @@ package docker
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types"
 )
@@ -52,12 +54,15 @@ func IsPodmanAlias(dockerHost string) bool {
 	return strings.EqualFold(strings.TrimSpace(dockerHost), PodmanHostAlias)
 }
 
-// resolvePodmanHost picks the first live socket. When none is live it
-// still returns the first candidate, so the connection error names a
+// resolvePodmanHost picks the first socket that accepts a connection. A
+// stopped podman.socket leaves its socket file behind (systemd's default
+// RemoveOnStop=no), so the file existing proves nothing. When none answers
+// it still returns the first candidate, so the connection error names a
 // concrete path the user can fix rather than silently hitting Docker.
 func resolvePodmanHost(candidates []string) string {
 	for _, path := range candidates {
-		if info, err := os.Stat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
+		if conn, err := net.DialTimeout("unix", path, 250*time.Millisecond); err == nil {
+			conn.Close()
 			return "unix://" + path
 		}
 	}
