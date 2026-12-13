@@ -13,6 +13,7 @@ Press `U` in the main view, or open **Docker image updates** from the command pa
 | `n` / `c` | Look up release notes or copy image details while inspecting |
 | `Space`, `a`, `A`, `x` | Toggle the current row, select visible updates, select all eligible updates on this system, or clear selection |
 | `i` | Ignore or unignore this registry manifest digest |
+| `I` | Ignore or unignore all updates for this container. Compose replicas of the same service are ignored together. Ignored containers move to the **Ignored** tab, where `I` restores them. `I` in the main container view does the same for the selected container. |
 | `u` | Review the selected updates, or the highlighted update if there is no selection |
 | `e` | Change the batch failure policy during review |
 | `y` | Confirm a reviewed update or rollback |

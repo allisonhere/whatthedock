@@ -155,7 +155,7 @@ func (c *Checker) checkOne(ctx context.Context, container domain.Container, poli
 	}
 	result.OriginalReference, result.RunningVersion = inv.OriginalReference, inv.RunningVersion
 	result.RunningID, result.LocalID, result.Platform = inv.RunningID, inv.LocalID, inv.Platform
-	if policy.Containers[string(container.ID.Host)+"/"+container.DisplayName()] {
+	if policy.Containers[ContainerPolicyKey(container)] {
 		result.State, result.Ignore = Ignored, "Container"
 		return result
 	}
@@ -283,4 +283,10 @@ func (c *Checker) hasLocalImage(ctx context.Context, id digest.Digest) bool {
 		EnsureImage(context.Context, string, digest.Digest) error
 	})
 	return ok && id.Validate() == nil && local.EnsureImage(ctx, id.String(), id) == nil
+}
+
+// ContainerPolicyKey is the "<system>/<container>" form used by the
+// ignored-containers policy (settings "Ignored containers").
+func ContainerPolicyKey(container domain.Container) string {
+	return string(container.ID.Host) + "/" + container.DisplayName()
 }

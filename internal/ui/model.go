@@ -2627,6 +2627,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Shift of Replicate's u: the reviewed, digest-bound alternative
 		// to pull-and-recreate.
 		return m.openImageUpdates(0)
+	case "I":
+		if selected := m.selectedContainer(); selected != nil {
+			cmd := m.toggleContainerImageIgnore(*selected)
+			return m, cmd
+		}
 	case "C":
 		if selected := m.selectedContainer(); selected != nil {
 			m.openCloneOverlay()
@@ -4386,6 +4391,12 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 	case actions.OpenImageUpdates, actions.CheckSelectedImage, actions.CheckSystemImages, actions.ReviewImageUpdates,
 		actions.UpdateSelectedImage, actions.UpdateStackImages, actions.UpdateChosenImages, actions.ImageUpdateHistory, actions.RollbackImageUpdate:
 		return m.imageUpdateCommand(id)
+	case actions.IgnoreContainerUpdates:
+		if selected := m.selectedContainer(); selected != nil {
+			cmd := m.toggleContainerImageIgnore(*selected)
+			return m, cmd
+		}
+		return m, nil
 	case actions.Refresh:
 		return m, m.refreshCmd()
 	case actions.Create:

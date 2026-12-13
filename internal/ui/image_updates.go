@@ -349,6 +349,11 @@ func (m Model) handleImageUpdatesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			cmd := m.toggleImageDigestIgnore(entries[clamp(state.cursor, 0, len(entries)-1)])
 			return m, cmd
 		}
+	case "I":
+		if len(entries) > 0 {
+			cmd := m.toggleContainerImageIgnore(entries[clamp(state.cursor, 0, len(entries)-1)].container)
+			return m, cmd
+		}
 	}
 	state.cursor = clamp(state.cursor, 0, max(0, len(entries)-1))
 	return m, nil

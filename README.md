@@ -130,6 +130,7 @@ That is usually faster than remembering every key.
 | `D` | Delete the selected container/service; on a stack row, delete the whole stack |
 | `u` | Replicate with the existing pull-and-recreate flow |
 | `U` | Open Docker Image Updates to review and deploy an exact digest |
+| `I` | Ignore or unignore image updates for the selected container, removing its update indicator |
 | `e` | Open a shell in the selected running container |
 | `c` | Copy selected details |
 | `o` | Open a selected port, mount, or Compose path |
