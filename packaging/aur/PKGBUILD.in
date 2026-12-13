@@ -1,0 +1,45 @@
+# Maintainer: Allie Bayless <drbayless@gmail.com>
+#
+# Generated from packaging/aur/PKGBUILD.in by packaging/aur/render-pkgbuild.sh.
+# Edit the template in the whatthedock repository, not this file.
+
+pkgname=whatthedock-bin
+pkgver=@PKGVER@
+pkgrel=@PKGREL@
+pkgdesc="Keyboard-driven terminal UI for Docker, Podman and Compose: logs, problems, safe image updates with rollback, multi-host over SSH"
+arch=('x86_64' 'aarch64')
+url="https://github.com/allisonhere/whatthedock"
+license=('MIT')
+provides=("whatthedock=$pkgver")
+conflicts=('whatthedock')
+optdepends=(
+  'docker: manage the local Docker daemon'
+  'podman: manage local Podman through its Docker-compatible API socket'
+  'docker-compose: Compose features (the docker compose v2 plugin)'
+  'openssh: remote systems over SSH'
+  'libnotify: desktop notifications from whatthedock watch'
+)
+# Upstream ships a static, already-stripped binary; re-stripping it only
+# produces an empty debug package.
+options=('!strip' '!debug')
+
+source=("LICENSE-$pkgver::$url/raw/v$pkgver/LICENSE"
+        "whatthedock-256-$pkgver.png::$url/raw/v$pkgver/assets/icon-256.png"
+        "whatthedock-512-$pkgver.png::$url/raw/v$pkgver/assets/icon-512.png"
+        "whatthedock-$pkgver.desktop::$url/raw/v$pkgver/packaging/linux/whatthedock.desktop")
+source_x86_64=("$pkgname-$pkgver-x86_64::$url/releases/download/v$pkgver/whatthedock-v$pkgver-linux-amd64")
+source_aarch64=("$pkgname-$pkgver-aarch64::$url/releases/download/v$pkgver/whatthedock-v$pkgver-linux-arm64")
+sha256sums=('@SHA256_LICENSE@'
+            '@SHA256_ICON256@'
+            '@SHA256_ICON512@'
+            '@SHA256_DESKTOP@')
+sha256sums_x86_64=('@SHA256_X86_64@')
+sha256sums_aarch64=('@SHA256_AARCH64@')
+
+package() {
+  install -Dm755 "$srcdir/$pkgname-$pkgver-$CARCH" "$pkgdir/usr/bin/whatthedock"
+  install -Dm644 "$srcdir/LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/whatthedock-256-$pkgver.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/whatthedock.png"
+  install -Dm644 "$srcdir/whatthedock-512-$pkgver.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/whatthedock.png"
+  install -Dm644 "$srcdir/whatthedock-$pkgver.desktop" "$pkgdir/usr/share/applications/whatthedock.desktop"
+}

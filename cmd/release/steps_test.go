@@ -370,3 +370,36 @@ func TestSigningKeyPreflightAcceptsTheRepoKey(t *testing.T) {
 		t.Fatalf("signingKeyPreflightErr() = %v, want nil for the repo's own key", err)
 	}
 }
+
+func TestReleaseTargetsCoverPackagedPlatforms(t *testing.T) {
+	want := map[string]bool{"linux/amd64": true, "linux/arm64": true, "darwin/amd64": true, "darwin/arm64": true}
+	for _, tg := range releaseTargets {
+		delete(want, tg.goos+"/"+tg.goarch)
+		if got := targetBinaryName("v1.2.3", tg); got != "whatthedock-v1.2.3-"+tg.goos+"-"+tg.goarch {
+			t.Fatalf("targetBinaryName = %q", got)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing targets: %v", want)
+	}
+	if len(releasePlanSteps("v1.2.3")) != 5 {
+		t.Fatal("plan must stay 5 steps to match runReleaseCmd indices")
+	}
+}
+
+func TestWriteChecksums(t *testing.T) {
+	dir := t.TempDir()
+	f := dir + "/whatthedock-v1-linux-amd64"
+	if err := os.WriteFile(f, []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := dir + "/sums.txt"
+	if err := writeChecksums(out, []string{f}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(out)
+	want := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  whatthedock-v1-linux-amd64\n"
+	if string(got) != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}

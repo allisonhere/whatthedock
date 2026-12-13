@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=WhatTheDock
+Comment=Terminal UI for Docker, Compose and remote hosts
+Exec=whatthedock
+Icon=whatthedock
+Terminal=true
+Categories=System;Monitor;
+Keywords=docker;compose;containers;

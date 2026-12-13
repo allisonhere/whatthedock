@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -20,8 +22,8 @@ import (
 // executes.
 func releasePlanSteps(version string) []stepStatus {
 	labels := []string{
-		"Build " + releaseBinaryName(version),
-		"Sign " + releaseBinaryName(version),
+		fmt.Sprintf("Build %d binaries (%s)", len(releaseTargets), targetList()),
+		"Sign binaries + write " + checksumsName(version),
 		"Tag " + version,
 		"Push tag to origin",
 		"Publish GitHub release",
@@ -33,8 +35,56 @@ func releasePlanSteps(version string) []stepStatus {
 	return steps
 }
 
+// releaseTarget is one GOOS/GOARCH pair a release publishes a binary for.
+type releaseTarget struct{ goos, goarch string }
+
+// releaseTargets is every platform a release ships. Asset names follow
+// update.AssetName's whatthedock-<tag>-<os>-<arch> scheme, so the
+// self-updater on each platform finds its own binary unchanged.
+var releaseTargets = []releaseTarget{
+	{"linux", "amd64"},
+	{"linux", "arm64"},
+	{"darwin", "amd64"},
+	{"darwin", "arm64"},
+}
+
+func targetList() string {
+	parts := make([]string, len(releaseTargets))
+	for i, t := range releaseTargets {
+		parts[i] = t.goos + "/" + t.goarch
+	}
+	return strings.Join(parts, ", ")
+}
+
+// releaseBinaryName is the asset name for the host platform (kept for the
+// existing test and for parity with update.AssetName).
 func releaseBinaryName(version string) string {
-	return fmt.Sprintf("whatthedock-%s-%s-%s", version, runtime.GOOS, runtime.GOARCH)
+	return targetBinaryName(version, releaseTarget{runtime.GOOS, runtime.GOARCH})
+}
+
+func targetBinaryName(version string, t releaseTarget) string {
+	return fmt.Sprintf("whatthedock-%s-%s-%s", version, t.goos, t.goarch)
+}
+
+// checksumsName is the sha256 manifest uploaded alongside the binaries
+// (sha256sum format) — consumed by packaging/aur/update.sh and
+// packaging/homebrew/update.sh.
+func checksumsName(version string) string {
+	return fmt.Sprintf("whatthedock-%s-checksums.txt", version)
+}
+
+// writeChecksums writes "<sha256>  <basename>" lines for paths to outPath,
+// the format `sha256sum -c` accepts.
+func writeChecksums(outPath string, paths []string) error {
+	var b strings.Builder
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "%x  %s\n", sha256.Sum256(data), filepath.Base(p))
+	}
+	return os.WriteFile(outPath, []byte(b.String()), 0o644)
 }
 
 // runReleaseCmd runs every release step in order on its own goroutine (this
@@ -45,19 +95,33 @@ func releaseBinaryName(version string) string {
 func runReleaseCmd(version string, dryRun bool, events chan stepEvent) tea.Cmd {
 	return func() tea.Msg {
 		defer close(events)
-		binName := releaseBinaryName(version)
-		binPath := "dist/" + binName
-		sigPath := binPath + ".sig"
+		plan := releasePlanSteps(version)
+		var binPaths, sigPaths []string
+		for _, t := range releaseTargets {
+			bp := "dist/" + targetBinaryName(version, t)
+			binPaths = append(binPaths, bp)
+			sigPaths = append(sigPaths, bp+".sig")
+		}
+		sumsPath := "dist/" + checksumsName(version)
 
-		run := func(index int, label string, fn func() (string, error)) bool {
+		run := func(index int, fn func() (string, error)) bool {
+			label := plan[index].label
 			events <- stepEvent{index: index, label: label, starting: true}
 			out, err := fn()
 			events <- stepEvent{index: index, label: label, output: out, err: err}
 			return err == nil
 		}
 
-		ok := run(0, "Build "+binName, func() (string, error) {
-			return buildBinary(version, binPath)
+		ok := run(0, func() (string, error) {
+			var outs []string
+			for i, t := range releaseTargets {
+				out, err := buildBinary(version, t, binPaths[i])
+				if err != nil {
+					return out, fmt.Errorf("%s/%s: %w", t.goos, t.goarch, err)
+				}
+				outs = append(outs, binPaths[i])
+			}
+			return strings.Join(outs, "\n"), nil
 		})
 		if !ok {
 			events <- stepEvent{done: true}
@@ -71,15 +135,23 @@ func runReleaseCmd(version string, dryRun bool, events chan stepEvent) tea.Cmd {
 		// is a hard failure either way: this repo never publishes an
 		// unsigned release (see internal/update/verify.go — the app
 		// refuses to install one).
-		ok = run(1, "Sign "+binName, func() (string, error) {
-			return signReleaseBinary(binPath, sigPath)
+		ok = run(1, func() (string, error) {
+			for i := range binPaths {
+				if _, err := signReleaseBinary(binPaths[i], sigPaths[i]); err != nil {
+					return "", err
+				}
+			}
+			if err := writeChecksums(sumsPath, append(append([]string{}, binPaths...), sigPaths...)); err != nil {
+				return "", err
+			}
+			return strings.Join(append(append([]string{}, sigPaths...), sumsPath), "\n"), nil
 		})
 		if !ok {
 			events <- stepEvent{done: true}
 			return nil
 		}
 
-		ok = run(2, "Tag "+version, func() (string, error) {
+		ok = run(2, func() (string, error) {
 			if dryRun {
 				return "(dry run) git tag " + version, nil
 			}
@@ -90,7 +162,7 @@ func runReleaseCmd(version string, dryRun bool, events chan stepEvent) tea.Cmd {
 			return nil
 		}
 
-		ok = run(3, "Push tag to origin", func() (string, error) {
+		ok = run(3, func() (string, error) {
 			if dryRun {
 				return "(dry run) git push origin " + version, nil
 			}
@@ -101,11 +173,15 @@ func runReleaseCmd(version string, dryRun bool, events chan stepEvent) tea.Cmd {
 			return nil
 		}
 
-		run(4, "Publish GitHub release", func() (string, error) {
+		run(4, func() (string, error) {
+			args := []string{"release", "create", version}
+			args = append(args, binPaths...)
+			args = append(args, sigPaths...)
+			args = append(args, sumsPath, "--title", version, "--generate-notes")
 			if dryRun {
-				return "(dry run) gh release create " + version + " " + binPath + " " + sigPath + " --title " + version + " --generate-notes", nil
+				return "(dry run) gh " + strings.Join(args, " "), nil
 			}
-			return runCmd("gh", "release", "create", version, binPath, sigPath, "--title", version, "--generate-notes")
+			return runCmd("gh", args...)
 		})
 
 		events <- stepEvent{done: true}
@@ -149,7 +225,7 @@ func signReleaseBinary(binPath, sigPath string) (string, error) {
 	return sigPath, nil
 }
 
-func buildBinary(version, outPath string) (string, error) {
+func buildBinary(version string, t releaseTarget, outPath string) (string, error) {
 	if err := os.MkdirAll("dist", 0o755); err != nil {
 		return "", err
 	}
@@ -157,7 +233,10 @@ func buildBinary(version, outPath string) (string, error) {
 	commit = strings.TrimSpace(commit)
 	date := time.Now().UTC().Format("2006-01-02")
 	ldflags := fmt.Sprintf("-X main.version=%s -X main.commit=%s -X main.date=%s", version, commit, date)
-	return runCmd("go", "build", "-buildvcs=false", "-ldflags", ldflags, "-o", outPath, "./cmd/whatthedock")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-ldflags", ldflags, "-o", outPath, "./cmd/whatthedock")
+	cmd.Env = append(os.Environ(), "GOOS="+t.goos, "GOARCH="+t.goarch, "CGO_ENABLED=0")
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
 }
 
 func runCmd(name string, args ...string) (string, error) {

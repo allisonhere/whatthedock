@@ -93,6 +93,13 @@ Install the latest release:
 curl -fsSL https://raw.githubusercontent.com/allisonhere/whatthedock/main/scripts/install.sh | sh
 ```
 
+It works on Linux and macOS (amd64 and arm64). Packages are on the way:
+
+```bash
+yay -S whatthedock-bin                   # Arch Linux (AUR)
+brew install allisonhere/tap/whatthedock # Homebrew (macOS and Linux)
+```
+
 The installer downloads the latest release binary, checks that it runs, and
 puts it in `/usr/local/bin`. If that is not writable, it uses `~/.local/bin`.
 Set `INSTALL_DIR` if you want another location.

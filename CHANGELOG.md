@@ -18,6 +18,13 @@ only re-cut a build are folded into the nearest entry.
   opts a container, or a whole Compose service, into updates that
   `whatthedock watch` deploys through the verified path, with health checks
   and automatic rollback.
+- Releases ship linux-arm64, darwin-amd64, and darwin-arm64 binaries alongside
+  linux-amd64. Each is signed for self-update, and a
+  `whatthedock-<tag>-checksums.txt` sha256 manifest is included.
+- Packaging for the AUR (`whatthedock-bin`) and a Homebrew tap formula. See
+  [docs/packaging.md](docs/packaging.md). Package-managed installs (AUR,
+  Homebrew, or distro builds that set `UpdatesManagedExternally`) turn off
+  the in-app updater and show the package manager's update command instead.
 - Podman support through its Docker-compatible API. Set a local system's
   Docker host to `podman` to use the detected Podman socket. `doctor` labels
   Podman servers and explains how to start an inactive socket. See the
