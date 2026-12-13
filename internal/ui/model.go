@@ -3538,6 +3538,10 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.status, m.statusErr = "sending test notification…", false
 			return m, testNotificationCmd(m.settingsDraft.Notifications)
 		case settingsActionCheckUpdate:
+			if command := managedUpdateCommand(); command != "" {
+				m.status, m.statusErr = "updates are managed by your package manager: "+command, false
+				return m, nil
+			}
 			m.updateChecking = true
 			m.updateCheckErr = nil
 			return m, m.checkForUpdateCmd(true)
@@ -4873,6 +4877,8 @@ func (m Model) systemPasswordFieldDisplay() string {
 // session.
 func (m Model) updateCheckRowValue() string {
 	switch {
+	case managedUpdateCommand() != "":
+		return "managed by your package manager"
 	case m.updateChecking:
 		return "checking…"
 	case m.updateCheckErr != nil:

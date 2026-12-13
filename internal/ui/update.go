@@ -57,8 +57,16 @@ func tickUpdateProgress() tea.Cmd {
 // model.go) purely for Settings' "Check for update" row to show "up to
 // date" once at least one check has happened, not to gate this.
 func (m Model) autoCheckForUpdateCmd() tea.Cmd {
+	if managedUpdateCommand() != "" {
+		return nil
+	}
 	return m.checkForUpdateCmd(false)
 }
+
+// managedUpdateCommand reports the package-manager command when one owns
+// this install (AUR, Homebrew, distro builds); the in-app updater stays out
+// of its way. A variable so tests can simulate a packaged build.
+var managedUpdateCommand = update.ManagedUpdateCommand
 
 // checkForUpdateCmd asks GitHub for the latest release tag. manual marks
 // the request as user-initiated (see updateCheckMsg).
