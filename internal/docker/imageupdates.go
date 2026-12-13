@@ -3,7 +3,9 @@ package docker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -416,9 +418,28 @@ func (p *LocalProvider) ApplyUpdate(ctx context.Context, plan imageupdates.Plan,
 	return change, nil
 }
 
+// UpdateSystemIdentity names the daemon so a deployment never continues on a
+// different one. Docker's info ID persists across daemon restarts. Podman
+// generates a new ID every time its socket-activated service starts (and it
+// exits when idle, even mid-deployment), so Podman is identified by host
+// name and storage root instead, which are stable and per-user.
 func (p *LocalProvider) UpdateSystemIdentity(ctx context.Context) (string, error) {
 	info, err := p.cli.Info(ctx)
-	return info.ID, err
+	if err != nil {
+		return "", err
+	}
+	version, err := p.cli.ServerVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !IsPodmanVersion(engineVersion(version)) {
+		return info.ID, nil
+	}
+	if info.Name == "" || info.DockerRootDir == "" {
+		return "", errors.New("podman did not report a host name and storage root")
+	}
+	sum := sha256.Sum256([]byte(info.Name + "\x00" + info.DockerRootDir))
+	return "podman-" + hex.EncodeToString(sum[:16]), nil
 }
 
 type pullProgressLayer struct {
