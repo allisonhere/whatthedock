@@ -123,6 +123,12 @@ only re-cut a build are folded into the nearest entry.
   in capitals, rows marked by a left rail instead of a highlight bar, `●`/`○`
   toggles, `‹›` on values you cycle, and a one-line description under every
   setting.
+- In the Systems overlay the selected system is highlighted across both of
+  its rows (name and status), with the rail running down both and all text
+  white in every theme.
+- `Enter` on the system you're already connected to closes the Systems
+  overlay instead of leaving it open. Switching to another system closes it
+  once connected; a failed switch keeps it open with the error.
 
 ### Fixed
 - Image updates on Podman could fail with "workload changed after review".

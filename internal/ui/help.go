@@ -184,7 +184,7 @@ var helpSections = []helpSection{
 			{"Settings Ctrl+S", "save settings"},
 			{"Image Updates", "configure registry checks, ignore rules, health verification, and rollback retention"},
 			{"Maintenance", "Check for update checks for a signed WhatTheDock release"},
-			{"Systems Enter", "switch to selected Docker system"},
+			{"Systems Enter", "switch to selected Docker system and close"},
 			{"Systems t", "test selected system"},
 			{"Systems r", "refresh status and container counts"},
 			{"Systems a / e", "add or edit a system"},

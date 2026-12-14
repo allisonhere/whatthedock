@@ -432,7 +432,7 @@ System keys:
 
 | Key | What it does |
 |---|---|
-| `Enter` | Switch to the selected system |
+| `Enter` | Switch to the selected system and close the overlay |
 | `t` | Test the selected system |
 | `r` | Refresh every system's status and counts |
 | `a` | Add a system |
@@ -443,6 +443,13 @@ System keys:
 
 Every system is checked when the overlay opens. Password-login SSH systems
 aren't checked in the background; press `t` to test them.
+
+Each system takes two rows: its name and address, then its status. The
+selected system is highlighted across both rows. `Enter` closes the overlay
+once the switch connects, or straight away if you picked the system you're
+already on. If the switch fails, the overlay stays open with the error so you
+can pick another. Selecting a password-login SSH system always re-opens its
+password prompt, since its tunnel may have dropped.
 
 Supported system types:
 
