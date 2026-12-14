@@ -25,8 +25,13 @@ only re-cut a build are folded into the nearest entry.
   [docs/packaging.md](docs/packaging.md). Package-managed installs (AUR,
   Homebrew, or distro builds that set `UpdatesManagedExternally`) turn off
   the in-app updater and show the package manager's update command instead.
-- Podman support through its Docker-compatible API. Set a local system's
-  Docker host to `podman` to use the detected Podman socket. `doctor` labels
+  `./publish.sh aur|homebrew|all vX.Y.Z` publishes a release (each step shows
+  its diff and asks before pushing). The release tool offers `a` and `h` on
+  its done screen, and `-auto` accepts `-aur` and `-homebrew`.
+- Podman support through its Docker-compatible API. On a Podman-only
+  machine (no running Docker, no `DOCKER_HOST`) whatthedock finds the Podman
+  socket on its own. Otherwise, set a local system's Docker host to `podman`
+  to use the detected socket. `doctor` labels
   Podman servers and explains how to start an inactive socket. See the
   [Podman guide](docs/podman.md).
 - `U` opens Image Updates from the main view. `u` is still Replicate.
