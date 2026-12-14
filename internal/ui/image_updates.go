@@ -231,11 +231,22 @@ func (m Model) openImageUpdates(tab int) (Model, tea.Cmd) {
 	if m.imageUpdates.chosen == nil {
 		m.imageUpdates.chosen = make(map[domain.ResourceID]bool)
 	}
+	// The history carries holds recorded by `whatthedock watch`.
+	history := m.loadImageHistory()
 	if len(m.imageUpdates.results) == 0 && m.imageUpdates.cancel == nil {
 		cmd := m.checkImageUpdates(m.snapshotContainers(), false)
-		return m, cmd
+		return m, tea.Batch(cmd, history)
 	}
-	return m, nil
+	return m, history
+}
+
+// imageEntryStatus is an entry's Status column: its check state, or the
+// hold `whatthedock watch` recorded for its candidate.
+func (m Model) imageEntryStatus(entry imageUpdateEntry) string {
+	if record, held := m.imageHoldFor(entry.container, entry.result); held {
+		return imageHoldStatus(record)
+	}
+	return string(entry.result.State)
 }
 
 func (m Model) handleImageUpdatesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -282,6 +293,16 @@ func (m Model) handleImageUpdatesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				entry := entries[clamp(state.cursor, 0, len(entries)-1)]
 				cmd := m.scanUpdateCmd(entry.container, entry.result)
 				return m, cmd
+			}
+		case "u":
+			// Review the update being viewed, as u does in the list.
+			if len(entries) > 0 {
+				entry := entries[clamp(state.cursor, 0, len(entries)-1)]
+				if entry.result.Eligible() {
+					state.detail = false
+					cmd := m.prepareImagePlans(map[domain.ResourceID]bool{entry.container.ID: true})
+					return m, cmd
+				}
 			}
 		}
 		return m, nil
@@ -497,7 +518,11 @@ func (m Model) imageUpdateOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		budget := m.imageUpdateListBudget() + 1
 		start := clamp(state.scroll, 0, max(0, len(wrapped)-budget))
 		rows = append(rows, wrapped[start:min(start+budget, len(wrapped))]...)
-		return imageUpdatePanel(renderer, width, rows, "↑↓ scroll  n release notes  V scan for vulnerabilities  c copy  Esc back")
+		hints := "↑↓ scroll  n release notes  V scan for vulnerabilities  c copy  Esc back"
+		if _, held := m.imageHoldFor(entries[clamp(state.cursor, 0, len(entries)-1)].container, entries[clamp(state.cursor, 0, len(entries)-1)].result); held {
+			hints = "↑↓ scroll  u review and deploy anyway  V scan  c copy  Esc back"
+		}
+		return imageUpdatePanel(renderer, width, rows, hints)
 	}
 	budget := m.imageUpdateListBudget()
 	if state.tab == 4 {
@@ -536,7 +561,7 @@ func (m Model) imageUpdateOverlay(renderer tideui.Renderer) *tideui.Overlay {
 			name = entry.container.Compose.Project + "/" + name
 		}
 		rows = append(rows, renderer.RenderSoftRow(tideui.SoftRow{
-			Prefix: box, Text: table(name, entry.result.OriginalReference, string(entry.result.State), imageCheckAge(entry.result.Attempted)),
+			Prefix: box, Text: table(name, entry.result.OriginalReference, m.imageEntryStatus(entry), imageCheckAge(entry.result.Attempted)),
 			Selected: selected,
 		}, bodyWidth))
 	}
@@ -617,6 +642,9 @@ func (m Model) imageNotesDetails(entry imageUpdateEntry) []string {
 	}
 	if line := m.vulnUpdateDetail(entry); line != "" {
 		rows = append(rows, line)
+	}
+	if record, held := m.imageHoldFor(entry.container, entry.result); held {
+		rows = append(rows, imageHoldDetails(record)...)
 	}
 	if entry.result.Remote.PlatformManifest == "" {
 		return rows

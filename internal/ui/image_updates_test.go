@@ -33,7 +33,17 @@ func demoImageUpdateModel(t *testing.T) Model {
 	if cmd == nil {
 		t.Fatal("opening updates did not check inventory")
 	}
-	next, _ = model.Update(cmd())
+	// Opening also loads the update history; run both.
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			if c != nil {
+				next, _ = next.(Model).Update(c())
+			}
+		}
+		return next.(Model)
+	}
+	next, _ = model.Update(msg)
 	return next.(Model)
 }
 

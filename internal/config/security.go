@@ -22,6 +22,11 @@ type SecuritySettings struct {
 	// Alert is the severity `whatthedock watch` notifies about when a
 	// running image gains a finding: "off" (default), "critical" or "high".
 	Alert string `json:"alert,omitempty"`
+	// HoldCriticalUpdates makes `whatthedock watch` scan each automatic
+	// update's exact candidate first and hold it, leaving the running
+	// workload alone, when it introduces a critical finding or can't be
+	// scanned. Off by default.
+	HoldCriticalUpdates bool `json:"holdCriticalUpdates,omitempty"`
 }
 
 // ScannerOff reports whether scanning is switched off.

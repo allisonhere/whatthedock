@@ -88,7 +88,7 @@ func (w *systemWatcher) scanRunning(ctx context.Context, provider app.Provider) 
 	if i, err := scanner.Info(ctx); err == nil {
 		info = i
 	}
-	where := vulnscan.Where{DockerHost: systems.DockerHostFor(w.system), Remote: w.system.Kind == "ssh", Login: systems.RegistryLoginFor}
+	where := vulnscan.Where{DockerHost: systems.DockerHostFor(w.system), Remote: w.system.Kind == "ssh", Login: w.deps.RegistryLogin}
 	cache := w.deps.VulnCache
 	ignored := settings.Security.IgnoredSet()
 

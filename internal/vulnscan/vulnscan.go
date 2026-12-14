@@ -274,26 +274,86 @@ type Diff struct {
 
 // Compare returns what changes going from current to next.
 func Compare(current, next []Finding, ignored map[string]bool) Diff {
-	in := func(list []Finding) map[string]Finding {
+	c := Changes(current, next)
+	return Diff{Fixed: CountFindings(c.Fixed, ignored), Added: CountFindings(c.Added, ignored)}
+}
+
+// Change is one finding that differs between two reports.
+type Change struct {
+	Finding // as in the newer report
+	// Escalated is set when the finding was already in the older report,
+	// at the lower severity From.
+	Escalated bool
+	From      Severity
+}
+
+// FindingChanges is a finding-by-finding comparison of two reports, keyed
+// by Finding.Key (the same vulnerability in the same package).
+type FindingChanges struct {
+	Fixed     []Finding // only in the older report
+	Added     []Finding // only in the newer report
+	Escalated []Change  // in both, more severe in the newer report
+}
+
+// Changes compares current with next. A key listed more than once (the
+// same package vendored in several places) counts at its highest severity.
+func Changes(current, next []Finding) FindingChanges {
+	worst := func(list []Finding) (map[string]Finding, []string) {
 		out := map[string]Finding{}
+		var order []string
 		for _, f := range list {
-			out[f.Key()] = f
+			prev, seen := out[f.Key()]
+			if !seen {
+				order = append(order, f.Key())
+			}
+			if !seen || f.Severity > prev.Severity {
+				out[f.Key()] = f
+			}
 		}
-		return out
+		return out, order
 	}
-	now, then := in(current), in(next)
-	var fixed, added []Finding
-	for key, f := range now {
+	now, nowOrder := worst(current)
+	then, thenOrder := worst(next)
+	var c FindingChanges
+	for _, key := range nowOrder {
 		if _, still := then[key]; !still {
-			fixed = append(fixed, f)
+			c.Fixed = append(c.Fixed, now[key])
 		}
 	}
-	for key, f := range then {
-		if _, before := now[key]; !before {
-			added = append(added, f)
+	for _, key := range thenOrder {
+		f := then[key]
+		before, existed := now[key]
+		switch {
+		case !existed:
+			c.Added = append(c.Added, f)
+		case f.Severity > before.Severity:
+			c.Escalated = append(c.Escalated, Change{Finding: f, Escalated: true, From: before.Severity})
 		}
 	}
-	return Diff{Fixed: CountFindings(fixed, ignored), Added: CountFindings(added, ignored)}
+	return c
+}
+
+// CriticalIntroduced lists the critical findings an update would bring:
+// critical findings the running image doesn't have, and findings it has at
+// a lower severity that are critical in the update. Each finding is judged
+// on its own; findings the update fixes don't offset any of these. Ignored
+// IDs (or ID|package keys) are left out.
+func CriticalIntroduced(current, next []Finding, ignored map[string]bool) []Change {
+	c := Changes(current, next)
+	var out []Change
+	skip := func(f Finding) bool { return ignored[f.ID] || ignored[f.Key()] }
+	for _, f := range c.Added {
+		if f.Severity == SeverityCritical && !skip(f) {
+			out = append(out, Change{Finding: f})
+		}
+	}
+	for _, e := range c.Escalated {
+		if e.Severity == SeverityCritical && !skip(e.Finding) {
+			out = append(out, e)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return idNewer(out[i].ID, out[j].ID) })
+	return out
 }
 
 func itoa(n int) string {

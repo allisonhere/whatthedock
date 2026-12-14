@@ -91,7 +91,33 @@ const (
 	Recovered   Outcome = "Rolled back"
 	Skipped     Outcome = "Skipped"
 	Unattempted Outcome = "Not attempted"
+	// Held is an automatic update that `whatthedock watch` didn't deploy
+	// because of the vulnerability policy (Settings > Security). The
+	// running workload was left alone; Failure has the reason.
+	Held Outcome = "Held"
 )
+
+// HoldFinding is a critical finding that held an update.
+type HoldFinding struct {
+	ID, Package, Installed, Fixed string
+	// From is the finding's severity in the running image when it was
+	// already there at a lower severity; empty for a new finding.
+	From string `json:",omitempty"`
+}
+
+// HoldDetail explains a Held record.
+type HoldDetail struct {
+	// Unavailable is set when the update was held because a required scan
+	// couldn't run ("Scan unavailable"), not because of what it found.
+	Unavailable bool          `json:",omitempty"`
+	Findings    []HoldFinding `json:",omitempty"`
+}
+
+// NewHeldRecord records that plan's update was held for reason.
+func NewHeldRecord(plan Plan, reason string, hold HoldDetail, now time.Time) Record {
+	plan.Data = nil
+	return Record{ID: operationID(), Time: now, Result: Held, Failure: reason, Plan: plan, Target: plan.Check.Remote.Configuration, Hold: &hold}
+}
 
 type Record struct {
 	ID            string
@@ -105,6 +131,8 @@ type Record struct {
 	RetainedUntil time.Time
 	Verification  string
 	Restored      bool
+	// Hold is set on Held records.
+	Hold *HoldDetail `json:",omitempty"`
 }
 
 func (r Record) CanRollback(now time.Time) bool {

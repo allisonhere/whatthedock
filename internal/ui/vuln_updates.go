@@ -7,7 +7,6 @@ import (
 
 	"github.com/allisonhere/whatthedock/internal/domain"
 	"github.com/allisonhere/whatthedock/internal/imageupdates"
-	"github.com/allisonhere/whatthedock/internal/registry"
 	"github.com/allisonhere/whatthedock/internal/vulnscan"
 )
 
@@ -33,14 +32,12 @@ func (m Model) updateCandidateJob(result imageupdates.Result) (vulnJob, bool) {
 	if manifest == "" {
 		manifest = result.Remote.Root
 	}
-	if manifest == "" || result.Reference.Repository == "" {
+	if result.Reference.Repository == "" {
 		return vulnJob{}, false
 	}
-	target := vulnscan.Target{Ref: result.Reference.RepositoryName() + "@" + manifest.String(), Source: vulnscan.SourceRegistry, Image: label, ImageID: key}
-	if m.registryLogin != nil {
-		if user, pass, ok := m.registryLogin(registry.LoginHost(result.Reference.Host)); ok {
-			target.Username, target.Password = user, pass
-		}
+	target, ok := vulnscan.UpdateTarget(result.Reference.RepositoryName(), manifest.String(), key, label, m.registryLogin)
+	if !ok {
+		return vulnJob{}, false
 	}
 	return vulnJob{key: key, label: label, targets: []vulnscan.Target{target}}, true
 }

@@ -14,13 +14,19 @@ Press `U` in the main view, or choose **Open Docker image updates** from the com
 | `Space`, `a`, `A`, `x` | Toggle the current row, select visible updates, select all eligible updates on this system, or clear selection |
 | `i` | Ignore or unignore this registry manifest digest |
 | `I` | Ignore or unignore all updates for this container. Compose replicas of the same service are ignored together. Ignored containers move to the **Ignored** tab, where `I` restores them. `I` in the main container view does the same for the selected container. |
-| `u` | Review the selected updates, or the highlighted update if there is no selection |
+| `u` | Review the selected updates, or the highlighted update if there is no selection. While inspecting an update, review that update. |
 | `e` | Change the batch failure policy during review |
 | `y` | Confirm a reviewed update or rollback |
 | `b` | Review a rollback from History |
 | `F` | Show the current system or all systems in History |
 
 The command palette also checks the selected container, checks the whole system, reviews available updates, updates a selected container or Compose stack, and opens history. Select an available image and press `u` inside Image Updates for digest-bound deployment. The main container view's `u` still opens Replicate with its existing pull-and-recreate behavior; `U` opens Image Updates.
+
+An automatic update that `whatthedock watch` held under the vulnerability
+policy shows **Held · new critical** or **Held · scan unavailable** as its
+status; inspect it for the reason and findings, and press `u` to review and
+deploy it anyway. See [Hold updates that introduce critical
+vulnerabilities](watch.md#hold-updates-that-introduce-critical-vulnerabilities).
 
 ## Try the demo
 

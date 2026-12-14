@@ -634,6 +634,12 @@ from Docker or Podman, and nothing is uploaded.
 - **Alerts.** With Settings → Security → Security alerts set to *critical* or
   *high*, `whatthedock watch` rescans running images daily and notifies you
   about new findings at that level, once each.
+- **Safer automatic updates.** Turn on Settings → Security → *Hold auto-updates
+  that introduce critical vulnerabilities* (off by default), and `watch`
+  scans each automatic update's exact digest before deploying it. An update
+  that adds a critical finding, or that can't be scanned, is held: the
+  running container is left alone, and Image Updates shows why, with `u` to
+  review and deploy it anyway. [How the policy decides](docs/watch.md#hold-updates-that-introduce-critical-vulnerabilities).
 
 In `--demo`, scans return made-up findings (IDs start with `DEMO-`) so you can
 try this without Trivy.
@@ -704,7 +710,8 @@ Settings include:
 - whether to start in Dashboard
 - who owns files the file browser copies into a container
 - vulnerability scanning: on or off, automatic scans of new images, hiding
-  unfixed findings, ignored IDs, and `watch` alert level
+  unfixed findings, ignored IDs, `watch` alert level, and holding automatic
+  updates that introduce critical vulnerabilities
 - editor mode
 - AI provider/model/API key/base URL
 - app activity log options
@@ -793,7 +800,9 @@ your hosts when the app is closed:
   through the same verified path as Image Updates: the exact checked
   digest, a health check afterwards, automatic rollback on failure;
 - optionally, a daily [vulnerability](#vulnerabilities) rescan of running
-  images, with an alert for new critical (or high) findings.
+  images, with an alert for new critical (or high) findings;
+- optionally, holding an automatic update whose image would introduce a
+  critical vulnerability, or that can't be scanned.
 
 Alerts go to [ntfy](https://ntfy.sh), any webhook (Gotify, Discord, Slack,
 Mattermost), or desktop notifications. Set them up in Settings →

@@ -313,3 +313,58 @@ func TestSortByIDNumberAndFixedFor(t *testing.T) {
 		}
 	}
 }
+
+func TestCriticalIntroduced(t *testing.T) {
+	crit := func(id, pkg string) Finding { return Finding{ID: id, Package: pkg, Severity: SeverityCritical} }
+	low := func(id, pkg string) Finding { return Finding{ID: id, Package: pkg, Severity: SeverityLow} }
+	var fiveLows []Finding
+	for _, id := range []string{"CVE-1", "CVE-2", "CVE-3", "CVE-4", "CVE-5"} {
+		fiveLows = append(fiveLows, low(id, "p"+id))
+	}
+	cases := []struct {
+		name          string
+		current, next []Finding
+		ignored       map[string]bool
+		want          []string // IDs, with "^" marking an escalation
+	}{
+		{"new critical", nil, []Finding{crit("CVE-9", "openssl")}, nil, []string{"CVE-9"}},
+		{"fixing five lows doesn't offset a new critical", fiveLows, []Finding{crit("CVE-9", "openssl")}, nil, []string{"CVE-9"}},
+		{"existing high becomes critical", []Finding{{ID: "CVE-7", Package: "libpq", Severity: SeverityHigh}}, []Finding{crit("CVE-7", "libpq")}, nil, []string{"CVE-7^"}},
+		{"unknown becomes critical", []Finding{{ID: "CVE-7", Package: "libpq"}}, []Finding{crit("CVE-7", "libpq")}, nil, []string{"CVE-7^"}},
+		{"unchanged critical", []Finding{crit("CVE-5", "glibc")}, []Finding{crit("CVE-5", "glibc")}, nil, nil},
+		{"same CVE, other package is new", []Finding{crit("CVE-5", "glibc")}, []Finding{crit("CVE-5", "glibc"), crit("CVE-5", "musl")}, nil, []string{"CVE-5"}},
+		{"critical lowered or fixed", []Finding{crit("CVE-5", "glibc")}, []Finding{low("CVE-5", "glibc")}, nil, nil},
+		{"new high isn't critical", nil, []Finding{{ID: "CVE-8", Package: "zlib", Severity: SeverityHigh}}, nil, nil},
+		{"ignored by ID", nil, []Finding{crit("CVE-9", "openssl")}, map[string]bool{"CVE-9": true}, nil},
+		{"duplicate rows count at their worst", []Finding{{ID: "CVE-6", Package: "x", Severity: SeverityHigh}, crit("CVE-6", "x")}, []Finding{crit("CVE-6", "x")}, nil, nil},
+	}
+	for _, c := range cases {
+		var got []string
+		for _, ch := range CriticalIntroduced(c.current, c.next, c.ignored) {
+			id := ch.ID
+			if ch.Escalated {
+				id += "^"
+			}
+			got = append(got, id)
+		}
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+	// Compare still counts the same way.
+	d := Compare(fiveLows, []Finding{crit("CVE-9", "openssl")}, nil)
+	if d.Fixed.Low != 5 || d.Added.Critical != 1 {
+		t.Fatalf("compare %+v", d)
+	}
+}
+
+func TestUpdateTarget(t *testing.T) {
+	login := func(host string) (string, string, bool) { return "me", "pw", host == "ghcr.io" }
+	tg, ok := UpdateTarget("ghcr.io/acme/web", "sha256:"+strings.Repeat("a", 64), "sha256:bbb", "web (update)", login)
+	if !ok || tg.Source != SourceRegistry || tg.Ref != "ghcr.io/acme/web@sha256:"+strings.Repeat("a", 64) || tg.Username != "me" || tg.ImageID != "sha256:bbb" {
+		t.Fatalf("%+v %v", tg, ok)
+	}
+	if _, ok := UpdateTarget("ghcr.io/acme/web", "", "sha256:bbb", "", nil); ok {
+		t.Fatal("no digest should not be scannable")
+	}
+}

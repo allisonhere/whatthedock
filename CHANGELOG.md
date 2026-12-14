@@ -21,6 +21,16 @@ only re-cut a build are folded into the nearest entry.
 - Image Updates: `V` scans the exact digest an available update would deploy
   and shows what it fixes or adds compared with the running image, also on
   the deploy review.
+- Settings → Security → Hold auto-updates that introduce critical
+  vulnerabilities (off by default): before an automatic update, `whatthedock
+  watch` scans the running image and the exact candidate digest and compares
+  them finding by finding. A new critical finding, or one that became
+  critical, holds the update; fixed findings don't offset it. A missing
+  Trivy, a failed scan or an unknown digest holds it as "Scan unavailable".
+  Held updates are never pulled or recreated and are checked again each
+  cycle. Image Updates shows held rows with the host, workload, candidate
+  digest, reason and findings; `u` reviews and deploys anyway, with the hold
+  shown in the review. `u` now also works while inspecting an update.
 - Settings → Security: turn scanning off, scan new images automatically, hide
   unfixed findings, edit ignored IDs, and set the `whatthedock watch` alert
   level. With alerts on, `watch` rescans running images daily and notifies

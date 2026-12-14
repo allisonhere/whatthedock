@@ -431,6 +431,7 @@ func (m Model) imageDeploymentView() ([]string, string, bool) {
 			if line := m.vulnPlanDetail(plan); line != "" {
 				rows = append(rows, line)
 			}
+			rows = append(rows, m.imageHoldReviewLines(plan)...)
 			for _, member := range plan.Members {
 				if member.HealthCheck {
 					rows = append(rows, "  Health check   "+member.Name)

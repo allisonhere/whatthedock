@@ -104,3 +104,22 @@ func ScanImage(ctx context.Context, s Scanner, targets []Target, progress func(s
 	}
 	return Report{}, last
 }
+
+// UpdateTarget is the scan of an image update's exact candidate: the
+// platform manifest digest the update would deploy, pulled from the
+// registry. imageID is the candidate's configuration digest (the image ID it
+// will have once pulled), used as the cache key. ok is false when the
+// digest isn't known, so the exact candidate can't be scanned.
+func UpdateTarget(repository, manifest, imageID, label string, login registry.Login) (Target, bool) {
+	if repository == "" || !strings.HasPrefix(manifest, "sha256:") || imageID == "" {
+		return Target{}, false
+	}
+	t := Target{Ref: repository + "@" + manifest, Source: SourceRegistry, Image: label, ImageID: imageID}
+	if login != nil {
+		host, _ := registry.SplitRef(repository)
+		if user, pass, ok := login(registry.LoginHost(host)); ok {
+			t.Username, t.Password = user, pass
+		}
+	}
+	return t, true
+}

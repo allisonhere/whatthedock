@@ -21,6 +21,8 @@ import (
 	"github.com/allisonhere/whatthedock/internal/domain"
 	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/allisonhere/whatthedock/internal/notify"
+	"github.com/allisonhere/whatthedock/internal/registry"
+	"github.com/allisonhere/whatthedock/internal/systems"
 	"github.com/allisonhere/whatthedock/internal/ui"
 	"github.com/allisonhere/whatthedock/internal/vulnscan"
 )
@@ -44,6 +46,11 @@ type Deps struct {
 	// VulnCache keeps reports (shared with the TUI by default).
 	Scanner   func() (vulnscan.Scanner, error)
 	VulnCache *vulnscan.Cache
+	// History is the deployment history held updates are recorded in, for
+	// Image Updates to show. RegistryLogin supplies saved registry logins
+	// for scanning update candidates.
+	History       imageupdates.Store
+	RegistryLogin registry.Login
 }
 
 func (d *Deps) defaults() {
@@ -67,6 +74,12 @@ func (d *Deps) defaults() {
 	}
 	if d.VulnCache == nil {
 		d.VulnCache = defaultVulnCache(d.SettingsPath)
+	}
+	if d.History == (imageupdates.Store{}) {
+		d.History = ui.ImageUpdateStore(d.SettingsPath)
+	}
+	if d.RegistryLogin == nil {
+		d.RegistryLogin = systems.RegistryLoginFor
 	}
 }
 
@@ -315,6 +328,9 @@ func (w *systemWatcher) checkImages(ctx context.Context, provider app.Provider, 
 
 	result := func(ctr domain.Container) imageupdates.Result { return results[ctr.ID] }
 	plans := ui.BuildImagePlans(ui.ImageSystemKey(provider, w.system), w.system.Name, containers, result, isAuto)
+	// Held plans stop here: they never reach Deploy, so nothing is
+	// pulled, stopped or recreated for them.
+	plans = w.applyUpdatePolicy(ctx, provider, settings, plans)
 	if len(plans) == 0 {
 		return
 	}
@@ -431,6 +447,13 @@ func loadState(path string) (*state, error) {
 		s.Notified = map[string]string{}
 	}
 	return s, nil
+}
+
+// forget drops key, so the next markNotified for it is new again.
+func (s *state) forget(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.Notified, key)
 }
 
 // markNotified records version for key and reports whether it is new.

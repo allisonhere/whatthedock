@@ -203,6 +203,7 @@ var helpSections = []helpSection{
 			{"I", "ignore or unignore all updates for this container (whole Compose service)"},
 			{"O", "turn automatic updates on or off for this container (whatthedock watch deploys them)"},
 			{"u / y", "review the selected updates, then confirm the reviewed digests"},
+			{"Held rows", "auto-updates watch held for vulnerabilities: Enter shows why, u reviews and deploys anyway"},
 			{"e", "change the batch failure policy during review"},
 			{"b", "review a retained rollback from History"},
 			{"F", "switch History between the current system and all systems"},

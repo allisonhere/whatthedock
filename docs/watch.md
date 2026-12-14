@@ -43,6 +43,46 @@ Containers you've ignored with `I` are never updated. Automatic updates use
 your Image Updates settings: check interval (default 30 minutes), health
 timeout, auto rollback, and rollback retention.
 
+### Hold updates that introduce critical vulnerabilities
+
+Settings → Security → **Hold auto-updates that introduce critical
+vulnerabilities** is off by default. Turn it on, and before each automatic
+update `watch` scans two images with [Trivy](https://trivy.dev): the running
+image, and the exact candidate digest it would deploy, pulled from the
+registry. It compares them finding by finding (the same vulnerability in the
+same package). The update is **held** when the candidate:
+
+- has a critical finding the running image doesn't have, or
+- has a finding the running image has at a lower severity that is now
+  critical.
+
+Findings the update fixes don't offset these: fixing five low-severity
+findings doesn't make up for one new critical one. A critical finding that's
+in both images doesn't hold the update. Ignored IDs (Settings → Security)
+are left out; findings with no fix still count.
+
+The update is also held, with the reason **Scan unavailable: …**, when
+Trivy isn't installed, scanning is turned off, a scan fails, or the exact
+candidate digest isn't known.
+
+A held update never reaches the deployment step: nothing is pulled, stopped
+or recreated, and the running container is left alone. `watch` records the
+hold in the update history and sends one notification (an auto-update alert)
+per hold. It checks again on every cycle, so a temporary failure such as a
+registry outage or a missing login recovers on its own. An update that passes
+goes through the normal path: exact digest, health check, and rollback on
+failure.
+
+In Image Updates, a held row's status reads **Held · new critical** or
+**Held · scan unavailable**. `Enter` shows the host, the container or Compose
+service, the candidate digest, the reason, and the IDs and packages of the
+new critical findings. `u` opens the usual deploy review, which repeats the
+hold reason; `y` deploys anyway, for that run only. History lists each hold
+with its reason.
+
+Reports are kept in the same cache as the TUI's scans, and reused while
+Trivy's database hasn't changed.
+
 ## Run it as a service (Linux)
 
 ```sh

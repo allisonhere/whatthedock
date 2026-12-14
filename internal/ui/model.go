@@ -5153,7 +5153,7 @@ func (m *Model) cycleSetting(index, direction int) {
 		m.settingsDraft.ModalShadow = !m.settingsDraft.ModalShadow
 	case "Upload owner":
 		m.settingsDraft.UploadOwner = files.UploadOwner(modIndex(int(m.settingsDraft.UploadOwner)+direction, 3))
-	case "Vulnerability scanner", "Scan automatically", "Unfixed findings", "Security alerts":
+	case "Vulnerability scanner", "Scan automatically", "Unfixed findings", "Security alerts", holdCriticalLabel:
 		cycleSecuritySetting(&m.settingsDraft.Security, row.label, direction)
 	case "Vim mode":
 		m.settingsDraft.CreateVim = !m.settingsDraft.CreateVim
