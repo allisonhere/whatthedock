@@ -306,6 +306,15 @@ type Snapshot struct {
 	Refreshed  time.Time
 }
 
+// EngineInfo is a daemon-level summary for the Systems overlay: which engine
+// runs there and how big the host is. Zero values mean "not reported".
+type EngineInfo struct {
+	Version  string // "28.5.2", or "Podman 6.2.1" for Podman
+	Images   int
+	CPUs     int
+	MemTotal int64
+}
+
 func BuildSnapshot(host Host, containers []Container, refreshed time.Time) Snapshot {
 	projects := map[string]map[string][]Container{}
 	var standalone []Container

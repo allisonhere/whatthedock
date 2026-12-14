@@ -93,6 +93,26 @@ func (p *LocalProvider) ServerVersion(ctx context.Context) (version, apiVersion 
 	return engineVersion(v), v.APIVersion, nil
 }
 
+// EngineInfo reports the daemon's engine version, image count and host size
+// for the Systems overlay. Not on app.Provider: the UI type-asserts for it,
+// so providers that can't answer (demo, test fakes) simply show less.
+func (p *LocalProvider) EngineInfo(ctx context.Context) (domain.EngineInfo, error) {
+	info, err := p.cli.Info(ctx)
+	if err != nil {
+		return domain.EngineInfo{}, err
+	}
+	version, err := p.cli.ServerVersion(ctx)
+	if err != nil {
+		return domain.EngineInfo{}, err
+	}
+	return domain.EngineInfo{
+		Version:  engineVersion(version),
+		Images:   info.Images,
+		CPUs:     info.NCPU,
+		MemTotal: info.MemTotal,
+	}, nil
+}
+
 func (p *LocalProvider) Snapshot(ctx context.Context) (domain.Snapshot, error) {
 	items, err := p.cli.ContainerList(ctx, container.ListOptions{All: true})
 	if err != nil {
