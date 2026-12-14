@@ -14,6 +14,12 @@
 > and change permissions and owners. New in
 > v0.2.0. [See how it works →](#files)
 
+> [![NEW: Vulnerability scanning](https://img.shields.io/badge/NEW-Vulnerability%20scanning-e5484d?style=for-the-badge)](#vulnerabilities)
+> **See what's vulnerable before it bites.** Press `V` to scan a container's
+> image with [Trivy](https://trivy.dev), right on this machine, and see what's
+> critical, what has a fix, and whether an update fixes it. New in v0.2.0.
+> [See how it works →](#vulnerabilities)
+
 **A fast, keyboard-driven terminal app for Docker and Podman.** See every
 container on every host and spot the broken ones. Fix them, update them
 safely, and get back to work without typing a single `docker` command.
@@ -592,6 +598,8 @@ folder.
 In `--demo`, each container has an in-memory filesystem to try this on.
 
 ## Vulnerabilities
+
+![NEW](https://img.shields.io/badge/NEW-e5484d?style=flat-square)
 
 `V` on a container scans its image for known vulnerabilities and lists what it
 finds, most severe first: the vulnerability ID, the package, the installed

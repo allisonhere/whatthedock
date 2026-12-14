@@ -3,7 +3,7 @@
 Notable changes to WhatTheDock. Versions follow the git tags; patch releases that
 only re-cut a build are folded into the nearest entry.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-14
 
 ### Added
 - Vulnerability scanning: `V` on a container scans its image with Trivy (when
@@ -25,10 +25,6 @@ only re-cut a build are folded into the nearest entry.
   unfixed findings, edit ignored IDs, and set the `whatthedock watch` alert
   level. With alerts on, `watch` rescans running images daily and notifies
   about new critical (or high) findings once each.
-
-## [0.2.0] - 2026-12-14
-
-### Added
 - File browser: `F` on a container opens two panes, this machine and the
   container, keyed like TideFTP. Copy or move between them (`c`/`m`) or within
   a side with a clipboard (`y`/`x`/`p`); rename (`F2`), new folder/file
