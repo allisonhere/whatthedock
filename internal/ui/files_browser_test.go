@@ -131,6 +131,22 @@ func TestFilesBrowserOpensOnBothSides(t *testing.T) {
 	}
 }
 
+func TestFilesBrowserIgnoresASupersededListing(t *testing.T) {
+	model, _, _ := filesModel(t)
+	model.filesUI.active = filesRight
+	first := model.filesNavigate("/config/logs", "")
+	second := model.filesNavigate("/data", "")
+	// The newer navigation answers first...
+	updated, _ := model.Update(second())
+	model = updated.(Model)
+	// ...and the older, slower one must not take the pane back.
+	updated, _ = model.Update(first())
+	model = updated.(Model)
+	if dir := model.filesUI.panes[filesRight].dir; dir != "/data" {
+		t.Fatalf("dir = %q after a superseded listing, want /data", dir)
+	}
+}
+
 func TestFilesBrowserNavigatesInAndOut(t *testing.T) {
 	model, _, _ := filesModel(t)
 	model = filesCursorTo(t, model, filesRight, "logs")

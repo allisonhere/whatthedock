@@ -68,6 +68,7 @@ type filesPane struct {
 	loading  bool
 	err      string
 	filter   string
+	listID   uint64
 }
 
 type filesPromptKind int
@@ -175,6 +176,7 @@ type filesEdit struct {
 
 type filesState struct {
 	epoch      uint64
+	nextList   uint64
 	container  domain.Container
 	panes      [2]filesPane
 	active     int
@@ -211,6 +213,7 @@ type filesRetry struct {
 
 type filesListedMsg struct {
 	epoch   uint64
+	id      uint64
 	pane    int
 	dir     string
 	listing files.Listing
@@ -299,8 +302,8 @@ func (m Model) openFilesBrowser() (tea.Model, tea.Cmd) {
 
 // filesPrepareAndListCmd detects a container's tools (with a timeout)
 // before its first listing, so Caps never blocks the UI.
-func (m Model) filesPrepareAndListCmd(f files.FS) tea.Cmd {
-	epoch, dir := m.filesUI.epoch, f.Home()
+func (m *Model) filesPrepareAndListCmd(f files.FS) tea.Cmd {
+	epoch, dir, id := m.filesUI.epoch, f.Home(), m.nextListID(filesRight)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), filesListTimeout)
 		defer cancel()
@@ -313,17 +316,26 @@ func (m Model) filesPrepareAndListCmd(f files.FS) tea.Cmd {
 			dir = "/"
 			listing, err = f.List(ctx, dir)
 		}
-		return filesListedMsg{epoch: epoch, pane: filesRight, dir: dir, listing: listing, err: err}
+		return filesListedMsg{epoch: epoch, id: id, pane: filesRight, dir: dir, listing: listing, err: err}
 	}
 }
 
-func (m Model) filesListCmd(pane int, dir, focus string) tea.Cmd {
-	f, epoch := m.filesUI.panes[pane].fs, m.filesUI.epoch
+// nextListID marks pane's newest listing request and returns its ID, so a
+// slower answer from an earlier request can't replace the folder the user
+// has already moved on to.
+func (m *Model) nextListID(pane int) uint64 {
+	m.filesUI.nextList++
+	m.filesUI.panes[pane].listID = m.filesUI.nextList
+	return m.filesUI.nextList
+}
+
+func (m *Model) filesListCmd(pane int, dir, focus string) tea.Cmd {
+	f, epoch, id := m.filesUI.panes[pane].fs, m.filesUI.epoch, m.nextListID(pane)
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), filesListTimeout)
 		defer cancel()
 		listing, err := f.List(ctx, dir)
-		return filesListedMsg{epoch: epoch, pane: pane, dir: dir, listing: listing, err: err, focus: focus}
+		return filesListedMsg{epoch: epoch, id: id, pane: pane, dir: dir, listing: listing, err: err, focus: focus}
 	}
 }
 
@@ -448,6 +460,9 @@ func (m *Model) filesReload(pane int) tea.Cmd {
 
 func (m Model) applyFilesListed(msg filesListedMsg) Model {
 	pane := &m.filesUI.panes[msg.pane]
+	if msg.id != pane.listID {
+		return m
+	}
 	pane.loading = false
 	if msg.err != nil {
 		pane.err = friendlyFilesError(msg.err)
