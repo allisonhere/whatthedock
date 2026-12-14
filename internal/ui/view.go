@@ -3476,14 +3476,20 @@ func (m Model) systemsOverlay(renderer tideui.Renderer) *tideui.Overlay {
 			stripe := systemStripeSurface(surface, i)
 			rowRenderer := renderer
 			rowRenderer.Styles.Theme.Overlay = stripe
-			rows = append(rows,
-				rowRenderer.RenderSoftRow(tideui.SoftRow{
-					Text:     prefix + system.Name,
-					Suffix:   systemRowSuffix(system, probe),
-					Selected: i == m.systemsCursor,
-				}, contentWidth),
-				renderProbeGroups(systemProbeGroups(probe), stripe, fg, 4, contentWidth),
-			)
+			selected := i == m.systemsCursor
+			// The selected system highlights both rows: both take the
+			// selection fill, carry the rail and use one fixed text colour.
+			name := rowRenderer.RenderSoftRow(tideui.SoftRow{
+				Text:   prefix + system.Name,
+				Suffix: systemRowSuffix(system, probe),
+			}, contentWidth)
+			stats := renderProbeGroups(systemProbeGroups(probe), stripe, fg, 4, contentWidth)
+			if selected {
+				fill := systemSelectedSurface(stripe)
+				name = renderSelectedSystemRow(rowRenderer, prefix+system.Name, systemRowSuffix(system, probe), fill, contentWidth)
+				stats = renderSelectedProbeGroups(systemProbeGroups(probe), fill, systemSelectedText, rowRenderer.SoftRail(true, fill), 4, contentWidth)
+			}
+			rows = append(rows, name, stats)
 		}
 		rows = append(rows, "", renderer.RenderSoftHints(contentWidth,
 			tideui.SoftHint{Key: "enter", Label: "switch"},

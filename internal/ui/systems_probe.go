@@ -269,10 +269,97 @@ func systemsProbeHeaderGroups(systems []config.System, probes map[string]systemP
 // (every span, gap and the indent carry the surface background). The first
 // group always renders; later ones stop at the first that doesn't fit.
 func renderProbeGroups(groups []probeGroup, surface, fg lipgloss.Color, indent, width int) string {
+	return renderProbeLine(groups, surface, fg, "", indent, width)
+}
+
+// renderSelectedProbeGroups is renderProbeGroups for the selected system's
+// stats line: it sits on the selection fill with the rail in its first
+// cells, so the selection marks the whole system rather than just the name
+// row. Every span takes text, the name row's selected text colour, so the
+// whole highlighted block reads in one colour (white on dark themes) instead
+// of the status greens and reds, which are unreadable on the fill.
+func renderSelectedProbeGroups(groups []probeGroup, selected, text lipgloss.Color, rail string, indent, width int) string {
+	return renderProbeLine(selectedProbeGroups(groups, text), selected, text, rail, indent, width)
+}
+
+// selectedProbeGroups returns a copy of groups with every span in text. Bold
+// and the glyphs stay, so state still reads at a glance.
+func selectedProbeGroups(groups []probeGroup, text lipgloss.Color) []probeGroup {
+	out := make([]probeGroup, len(groups))
+	for i, group := range groups {
+		spans := make([]probeSpan, len(group.spans))
+		for j, span := range group.spans {
+			span.color = text
+			spans[j] = span
+		}
+		out[i] = probeGroup{spans: spans, truncate: group.truncate}
+	}
+	return out
+}
+
+// systemSelectedText is the text colour of the selected system, on both of
+// its rows and in every theme. It is fixed rather than chosen against the
+// fill, so the highlight always reads the same.
+const systemSelectedText = lipgloss.Color("#ffffff")
+
+// renderSelectedSystemRow draws the selected system's name row: the same
+// layout as tideui's RenderSoftRow (rail, text, right-aligned suffix) on the
+// selection fill, but in systemSelectedText. RenderSoftRow picks its own
+// selected text colour against the fill, which turns black on mid-tone
+// themes.
+func renderSelectedSystemRow(renderer tideui.Renderer, text, suffix string, fill lipgloss.Color, width int) string {
+	width = max(1, width)
+	rail := renderer.SoftRail(true, fill)
+	contentW := max(1, width-lipgloss.Width(rail))
+	content := lipgloss.NewStyle().Background(fill).Foreground(systemSelectedText).Bold(true).
+		Render(alignSystemRow(text, suffix, contentW))
+	return rail + content
+}
+
+// alignSystemRow is tideui's alignRow for plain text: text on the left, the
+// suffix on the right after at least one space, truncating the suffix first
+// and then the text, padded to exactly width cells.
+func alignSystemRow(text, suffix string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	suffixBudget := width
+	if suffix != "" {
+		suffixBudget = max(0, width-1)
+	}
+	suffix = ansi.Truncate(suffix, suffixBudget, "")
+	gap := 0
+	if suffix != "" {
+		gap = 1
+	}
+	textWidth := max(0, width-lipgloss.Width(suffix)-gap)
+	text = ansi.Truncate(text, textWidth, "")
+	line := text + strings.Repeat(" ", max(0, textWidth-lipgloss.Width(text)))
+	if suffix != "" {
+		line += " " + suffix
+	}
+	return line + strings.Repeat(" ", max(0, width-lipgloss.Width(line)))
+}
+
+// systemSelectedSurface is the fill tideui's RenderSoftRow gives a selected
+// row drawn on stripe (selectionBgForRatio(surface, 3.0), mirrored by
+// nudgeSurfaceForRatio). The selected system's stats line uses the same
+// fill, so its two rows highlight as one block.
+func systemSelectedSurface(stripe lipgloss.Color) lipgloss.Color {
+	return nudgeSurfaceForRatio(stripe, 3.0)
+}
+
+// renderProbeLine lays out a stats line. prefix, when set, is drawn in the
+// leading cells of the indent (the selection rail) and is already styled.
+func renderProbeLine(groups []probeGroup, surface, fg lipgloss.Color, prefix string, indent, width int) string {
 	pad := lipgloss.NewStyle().Background(surface)
 	const gap = "   "
 	var b strings.Builder
-	b.WriteString(pad.Render(strings.Repeat(" ", indent)))
+	prefixWidth := min(lipgloss.Width(prefix), indent)
+	if prefixWidth > 0 {
+		b.WriteString(ansi.Truncate(prefix, prefixWidth, ""))
+	}
+	b.WriteString(pad.Render(strings.Repeat(" ", indent-prefixWidth)))
 	used := indent
 	for i, group := range groups {
 		sep := 0

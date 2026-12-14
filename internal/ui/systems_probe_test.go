@@ -10,6 +10,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
+
+	"github.com/allisonhere/tideui"
 
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/config"
@@ -225,5 +228,125 @@ func TestRenderProbeGroupsPadsToFullWidth(t *testing.T) {
 	line := renderProbeGroups(systemProbeGroups(systemProbe{state: systemProbeChecking}), "", "", 4, 50)
 	if got := lipgloss.Width(line); got != 50 {
 		t.Fatalf("line width = %d, want 50 (padded with the stripe background)", got)
+	}
+}
+
+func TestSystemsOverlaySelectedSystemHighlightsBothLines(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 120, 40
+	model.systems = []config.System{
+		{ID: "local", Name: "local", Kind: "local"},
+		{ID: "vger", Name: "vger", Kind: "ssh", SSHHost: "vger", RemoteSocket: "/var/run/docker.sock", LocalSocket: "/tmp/vger.sock"},
+	}
+	model.activeSystem = "local"
+	model.providerFor = func(context.Context, config.System) (app.Provider, error) {
+		return nil, errors.New("ssh: connect to host vger port 22: No route to host")
+	}
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	model = drainCmds(t, updated.(Model), cmd)
+
+	statsLine := func(view, marker string) string {
+		t.Helper()
+		for _, line := range strings.Split(view, "\n") {
+			if strings.Contains(line, marker) {
+				return line
+			}
+		}
+		t.Fatalf("no line containing %q:\n%s", marker, view)
+		return ""
+	}
+
+	// Cursor on local: its stats line carries the rail, vger's does not.
+	view := ansi.Strip(model.View())
+	if up := statsLine(view, "● up"); !strings.Contains(up, "▌   ● up") {
+		t.Fatalf("selected system's stats line has no rail: %q", up)
+	}
+	if down := statsLine(view, "● down"); strings.Contains(down, "▌") {
+		t.Fatalf("unselected system's stats line has a rail: %q", down)
+	}
+
+	// Moving the cursor moves the two-row highlight with it.
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	model = updated.(Model)
+	view = ansi.Strip(model.View())
+	if down := statsLine(view, "● down"); !strings.Contains(down, "▌   ● down") {
+		t.Fatalf("selected system's stats line has no rail after moving: %q", down)
+	}
+	if up := statsLine(view, "● up"); strings.Contains(up, "▌") {
+		t.Fatalf("previously selected stats line kept its rail: %q", up)
+	}
+}
+
+func TestRenderSelectedProbeGroupsKeepsWidthAndColumn(t *testing.T) {
+	groups := systemProbeGroups(systemProbe{state: systemProbeChecking})
+	plainLine := ansi.Strip(renderProbeGroups(groups, "", "", 4, 50))
+	selectedLine := renderSelectedProbeGroups(groups, "#536c7c", "#e8edf2", "▌ ", 4, 50)
+	if got := lipgloss.Width(selectedLine); got != 50 {
+		t.Fatalf("selected line width = %d, want 50", got)
+	}
+	stripped := ansi.Strip(selectedLine)
+	if !strings.HasPrefix(stripped, "▌   ") {
+		t.Fatalf("selected line = %q, want the rail then the usual indent", stripped)
+	}
+	// Text starts in the same column as an unselected line.
+	if strings.TrimLeft(stripped, "▌ ") != strings.TrimLeft(plainLine, " ") {
+		t.Fatalf("selected text %q differs from unselected %q", stripped, plainLine)
+	}
+}
+
+func TestSelectedProbeGroupsUseOneTextColour(t *testing.T) {
+	groups := []probeGroup{
+		{spans: []probeSpan{{text: "● up", color: "#80c990", bold: true}, {text: " 2ms", color: "#9aa6b2"}}},
+		{spans: []probeSpan{{text: "! 1 unhealthy", color: "#e06c75", bold: true}}},
+		{spans: []probeSpan{{text: "3 stacks"}}},
+	}
+	got := selectedProbeGroups(groups, "#ffffff")
+	for _, group := range got {
+		for _, span := range group.spans {
+			if span.color != "#ffffff" {
+				t.Fatalf("span %q colour = %q, want #ffffff", span.text, span.color)
+			}
+		}
+	}
+	if !got[0].spans[0].bold || !got[1].spans[0].bold {
+		t.Fatal("selected spans lost their bold")
+	}
+	if groups[0].spans[0].color != "#80c990" {
+		t.Fatal("selectedProbeGroups modified its input")
+	}
+}
+
+func TestSelectedSystemRowMatchesSoftRowLayout(t *testing.T) {
+	renderer := tideui.NewRenderer(tideui.CatppuccinMocha, tideui.StyleOptions{})
+	fill := systemSelectedSurface(softSurface(renderer.Styles.Theme))
+	for _, width := range []int{12, 30, 82} {
+		want := ansi.Strip(renderer.RenderSoftRow(tideui.SoftRow{Text: "* local", Suffix: "default · Podman 6.2.1", Selected: true}, width))
+		got := renderSelectedSystemRow(renderer, "* local", "default · Podman 6.2.1", fill, width)
+		if ansi.Strip(got) != want {
+			t.Fatalf("width %d: row = %q, want RenderSoftRow's %q", width, ansi.Strip(got), want)
+		}
+		if lipgloss.Width(got) != width {
+			t.Fatalf("width %d: row is %d cells", width, lipgloss.Width(got))
+		}
+	}
+}
+
+func TestSelectedSystemTextIsWhiteInEveryTheme(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(termenv.Ascii)
+	white := "38;2;255;255;255"
+	for _, theme := range tideui.BuiltinThemes {
+		renderer := tideui.NewRenderer(theme, tideui.StyleOptions{})
+		fill := systemSelectedSurface(softSurface(theme))
+		name := renderSelectedSystemRow(renderer, "* local", "default", fill, 40)
+		stats := renderSelectedProbeGroups([]probeGroup{
+			{spans: []probeSpan{{text: "● up", color: "#80c990", bold: true}}},
+			{spans: []probeSpan{{text: "! 1 unhealthy", color: "#e06c75"}}},
+		}, fill, systemSelectedText, renderer.SoftRail(true, fill), 4, 40)
+		for _, line := range []string{name, stats} {
+			if strings.Contains(line, "38;2;0;0;0") || !strings.Contains(line, white) {
+				t.Fatalf("%s: selected text is not white: %q", theme.Name, line)
+			}
+		}
 	}
 }
