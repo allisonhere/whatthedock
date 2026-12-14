@@ -70,6 +70,9 @@ func settingsHint(row settingsRow) string {
 	if hint, ok := notificationSettingHint(row.label); ok {
 		return hint
 	}
+	if hint, ok := securitySettingHint(row.label); ok {
+		return hint
+	}
 	switch row.label {
 	case "Automatic image checks":
 		return "check registry manifests periodically while WhatTheDock is open"

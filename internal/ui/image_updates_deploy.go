@@ -428,6 +428,9 @@ func (m Model) imageDeploymentView() ([]string, string, bool) {
 			rows = append(rows, "  Current   "+plan.Members[0].Image.String(), "  Target    "+plan.Check.Remote.Configuration.String(),
 				"  Manifest  "+plan.Check.Remote.PlatformManifest.String(),
 				fmt.Sprintf("  %d container(s) · %s · previous image retained", len(plan.Members), map[bool]string{true: "running", false: "stopped"}[plan.Members[0].Running]))
+			if line := m.vulnPlanDetail(plan); line != "" {
+				rows = append(rows, line)
+			}
 			for _, member := range plan.Members {
 				if member.HealthCheck {
 					rows = append(rows, "  Health check   "+member.Name)

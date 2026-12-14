@@ -277,6 +277,12 @@ func (m Model) handleImageUpdatesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				cmd := m.loadImageReleaseNotes(entries[clamp(state.cursor, 0, len(entries)-1)])
 				return m, cmd
 			}
+		case "V":
+			if len(entries) > 0 {
+				entry := entries[clamp(state.cursor, 0, len(entries)-1)]
+				cmd := m.scanUpdateCmd(entry.container, entry.result)
+				return m, cmd
+			}
 		}
 		return m, nil
 	}
@@ -357,6 +363,12 @@ func (m Model) handleImageUpdatesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "O":
 		if len(entries) > 0 {
 			m.toggleContainerAutoUpdate(entries[clamp(state.cursor, 0, len(entries)-1)].container)
+		}
+	case "V":
+		if len(entries) > 0 {
+			entry := entries[clamp(state.cursor, 0, len(entries)-1)]
+			cmd := m.scanUpdateCmd(entry.container, entry.result)
+			return m, cmd
 		}
 	}
 	state.cursor = clamp(state.cursor, 0, max(0, len(entries)-1))
@@ -485,7 +497,7 @@ func (m Model) imageUpdateOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		budget := m.imageUpdateListBudget() + 1
 		start := clamp(state.scroll, 0, max(0, len(wrapped)-budget))
 		rows = append(rows, wrapped[start:min(start+budget, len(wrapped))]...)
-		return imageUpdatePanel(renderer, width, rows, "↑↓ scroll  n release notes  c copy  Esc back")
+		return imageUpdatePanel(renderer, width, rows, "↑↓ scroll  n release notes  V scan for vulnerabilities  c copy  Esc back")
 	}
 	budget := m.imageUpdateListBudget()
 	if state.tab == 4 {
@@ -528,7 +540,7 @@ func (m Model) imageUpdateOverlay(renderer tideui.Renderer) *tideui.Overlay {
 			Selected: selected,
 		}, bodyWidth))
 	}
-	rows = append(rows, fmt.Sprintf("%d–%d / %d   Space select   a all   x clear   i ignore   u review", start+1, end, len(entries)))
+	rows = append(rows, fmt.Sprintf("%d–%d / %d   Space select   a all   x clear   i ignore   V scan   u review", start+1, end, len(entries)))
 	return imageUpdatePanel(renderer, width, rows, hints)
 }
 
@@ -602,6 +614,9 @@ func (m Model) imageNotesDetails(entry imageUpdateEntry) []string {
 	rows := imageUpdateDetails(entry)
 	if m.autoUpdateEnabled(entry.container) {
 		rows = append(rows[:3:3], append([]string{"Auto-update   on (whatthedock watch)"}, rows[3:]...)...)
+	}
+	if line := m.vulnUpdateDetail(entry); line != "" {
+		rows = append(rows, line)
 	}
 	if entry.result.Remote.PlatformManifest == "" {
 		return rows

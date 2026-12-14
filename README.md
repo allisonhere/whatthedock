@@ -32,6 +32,10 @@ safely, and get back to work without typing a single `docker` command.
   background and sends crash, health, and restart-loop alerts to ntfy, a
   webhook, or your desktop. It also auto-updates the containers you opt in
   with `O`, rolling back if the new image is unhealthy.
+- **Know what's vulnerable.** Press `V` to scan a container's image for
+  known vulnerabilities with [Trivy](https://trivy.dev), on this machine.
+  See what's critical, what has a fix, and whether an available update
+  fixes it before you deploy.
 - **Edit without fear.** Create, edit, clone, and recreate containers and
   Compose services from a form with a live YAML preview. Your Compose files
   keep their comments, and every apply is backed up.
@@ -185,6 +189,7 @@ That is usually faster than remembering every key.
 | `O` | Turn automatic image updates on or off for the selected container (see [Watch](#alerts-and-automatic-updates)) |
 | `e` | Open a shell in the selected running container |
 | `F` | Browse the selected container's files next to this machine's (see [Files](#files)) |
+| `V` | Scan the selected container's image for known vulnerabilities (see [Vulnerabilities](#vulnerabilities)) |
 | `c` | Copy selected details |
 | `o` | Open a selected port, mount, or Compose path |
 | `q` / `Ctrl+C` | Quit |
@@ -586,6 +591,45 @@ folder.
 
 In `--demo`, each container has an in-memory filesystem to try this on.
 
+## Vulnerabilities
+
+`V` on a container scans its image for known vulnerabilities and lists what it
+finds, most severe first: the vulnerability ID, the package, the installed
+version and the version that fixes it. `Tab` narrows it to critical, high+ or
+medium+, `f` shows only findings with a fix, `/` searches, `Enter` shows the
+advisory text, `o` opens the advisory and `c` copies the ID. `i` ignores a
+vulnerability ID everywhere (or stops ignoring it); `h` shows ignored ones.
+
+Scanning uses [Trivy](https://trivy.dev), a free open-source scanner you
+install yourself (`brew install trivy`, `pacman -S trivy`, or
+[the other ways](https://trivy.dev/latest/getting-started/installation/)). If
+it isn't installed, `V` says how to get it. Trivy downloads its vulnerability
+database the first time (about 80 MB) and keeps it up to date; scans then take
+a second or two. Everything runs on this machine. Images are read straight
+from Docker or Podman, and nothing is uploaded.
+
+- **Results are kept by image.** Containers sharing an image are scanned once,
+  and a report is reused until Trivy's database changes. The Inspector shows
+  the counts, and the container tree marks images with critical (red `▲`) or
+  high (amber `▲`) findings. The Dashboard's Fleet card counts them too.
+- **Every image at once.** `Ctrl+K` → *Vulnerability overview* lists every
+  image on the system with its counts, worst first; `a` scans them all, one at
+  a time in the background. Settings → Security → Scan automatically does
+  this for each new image.
+- **SSH systems.** The image is fetched straight from its registry by digest
+  (using your saved registry logins), so it doesn't cross the SSH link. Images
+  that aren't in a registry are streamed through the tunnel instead.
+- **Before you update.** In Image Updates, `V` scans the exact digest an
+  available update would deploy and compares it with the running image:
+  *fixes 2 critical · 5 high*, or what it would add. The comparison also shows
+  on the deploy review screen.
+- **Alerts.** With Settings → Security → Security alerts set to *critical* or
+  *high*, `whatthedock watch` rescans running images daily and notifies you
+  about new findings at that level, once each.
+
+In `--demo`, scans return made-up findings (IDs start with `DEMO-`) so you can
+try this without Trivy.
+
 ## Container Clipboard
 
 Yank a container's configuration on one Docker host, switch hosts, paste it
@@ -651,6 +695,8 @@ Settings include:
 - default activity pane
 - whether to start in Dashboard
 - who owns files the file browser copies into a container
+- vulnerability scanning: on or off, automatic scans of new images, hiding
+  unfixed findings, ignored IDs, and `watch` alert level
 - editor mode
 - AI provider/model/API key/base URL
 - app activity log options
@@ -737,7 +783,9 @@ your hosts when the app is closed:
 - one heads-up per new image version, not a nag every check;
 - **automatic updates** for the containers you pick with `O`, deployed
   through the same verified path as Image Updates: the exact checked
-  digest, a health check afterwards, automatic rollback on failure.
+  digest, a health check afterwards, automatic rollback on failure;
+- optionally, a daily [vulnerability](#vulnerabilities) rescan of running
+  images, with an alert for new critical (or high) findings.
 
 Alerts go to [ntfy](https://ntfy.sh), any webhook (Gotify, Discord, Slack,
 Mattermost), or desktop notifications. Set them up in Settings →

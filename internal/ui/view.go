@@ -282,6 +282,11 @@ func (m Model) renderTree(renderer tideui.Renderer) string {
 				glyph, color := imageUpdateGlyph(m.imageUpdateResult(*row.container).State)
 				suffix += " " + healthSpan(glyph, color, baseFg)
 			}
+			if width >= 30 {
+				if glyph, color, ok := m.vulnMark(*row.container); ok {
+					suffix += " " + healthSpan(glyph, color, baseFg)
+				}
+			}
 			text = containerTitle(*row.container)
 			// Dead is the one state that's actually gone, not just
 			// stopped/unhealthy — coloring only the small glyph and the
@@ -2065,6 +2070,17 @@ func (m Model) inspectorRows() []inspectorRow {
 		addFieldFull("Registry ID", short(update.Remote.Configuration.String(), 20), update.Remote.Configuration.String(), "c", activePalette.Info, "digest")
 	}
 
+	addSection("Security")
+	vulnValue, vulnColor := m.vulnInspectorValue(ctr)
+	addField("Vulnerabilities", vulnValue, "V", vulnColor, "")
+	if report, ok := m.vulnReport(ctr.ImageID); ok && !report.ScannedAt.IsZero() {
+		scanned := vulnScannedAge(report.ScannedAt)
+		if m.vulnStale(report) {
+			scanned += " · newer database"
+		}
+		addField("Scanned", scanned, "", activePalette.Muted, "")
+	}
+
 	return rows
 }
 
@@ -2877,6 +2893,8 @@ func (m Model) renderOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		return nil
 	case overlayImageUpdates:
 		return m.imageUpdateOverlay(renderer)
+	case overlayVulns:
+		return m.vulnsOverlay(renderer)
 	case overlayCommandPalette:
 		return m.commandPaletteOverlay(renderer)
 	case overlayThemePicker:

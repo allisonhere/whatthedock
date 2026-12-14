@@ -117,6 +117,15 @@ func (m Model) dashboardCards(renderer tideui.Renderer, summary dashboardSummary
 				}
 				parts = append(parts, lipgloss.NewStyle().Background(bg).Foreground(entry.color).Render(fmt.Sprintf("%s %d", entry.glyph, count)))
 			}
+			// Images with critical / high findings, once any are scanned.
+			if critical, high, _, _ := m.vulnSystemCounts(); critical > 0 || high > 0 {
+				if critical > 0 {
+					parts = append(parts, lipgloss.NewStyle().Background(bg).Foreground(activePalette.Bad).Render(fmt.Sprintf("▲ %d crit", critical)))
+				}
+				if high > 0 {
+					parts = append(parts, lipgloss.NewStyle().Background(bg).Foreground(activePalette.Warn).Render(fmt.Sprintf("▲ %d high", high)))
+				}
+			}
 			sep := lipgloss.NewStyle().Background(bg).Foreground(baseFg).Render("  ")
 			return strings.Join(parts, sep), dashboardStatusBar(renderer, summary, cw, bg)
 		}},

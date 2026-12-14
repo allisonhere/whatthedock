@@ -95,6 +95,7 @@ const (
 	overlayTemplates
 	overlayImageUpdates
 	overlayFiles
+	overlayVulns
 )
 
 type createCatalogMode int
@@ -225,6 +226,7 @@ type logViewState struct {
 type appSettings struct {
 	ImageUpdates     config.ImageUpdateSettings
 	Notifications    config.NotificationSettings
+	Security         config.SecuritySettings
 	GraphStyle       graphStyle
 	GraphColor       graphColorMode
 	LogColor         logColorMode
@@ -391,6 +393,9 @@ type Model struct {
 	marked map[domain.ResourceID]bool
 	// filesUI is the file browser's state while overlayFiles is open.
 	filesUI filesState
+	// vulns is vulnerability scanning: the scanner, report cache, scan
+	// queue, and the overlayVulns panel (vuln_scan.go, vuln_view.go).
+	vulns vulnState
 	// replicateProject is the stack the Replicate confirm is for when it was
 	// opened from a stack row; empty for a single container.
 	replicateProject string
@@ -1313,6 +1318,7 @@ func defaultSettings() appSettings {
 func (s *appSettings) applyPersisted(persisted config.Settings) {
 	s.ImageUpdates = persisted.ImageUpdates
 	s.Notifications = persisted.Notifications
+	s.Security = persisted.Security
 	switch persisted.GraphStyle {
 	case "blocks":
 		s.GraphStyle = graphStyleBlocks
@@ -1404,6 +1410,7 @@ func (s appSettings) persisted() config.Settings {
 	return config.Settings{
 		ImageUpdates:     s.ImageUpdates,
 		Notifications:    s.Notifications,
+		Security:         s.Security,
 		GraphStyle:       s.GraphStyle.String(),
 		GraphColor:       s.GraphColor.String(),
 		LogColor:         s.LogColor.String(),
@@ -1505,6 +1512,17 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case imageCheckMsg:
 		m.acceptImageChecks(msg)
 		return m, nil
+	case vulnInfoMsg:
+		if msg.err == nil {
+			m.vulns.info = msg.info
+		}
+		return m, nil
+	case vulnImagesMsg:
+		cmd := m.acceptVulnImages(msg)
+		return m, cmd
+	case vulnDoneMsg:
+		cmd := m.acceptVulnDone(msg)
+		return m, cmd
 	case imageNotesMsg:
 		if msg.epoch == m.systemEpoch {
 			if len(m.imageUpdates.notes) >= 256 || m.imageUpdates.notes == nil {
@@ -1596,9 +1614,13 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pendingSelectProject, m.pendingSelectService = "", ""
 		}
 		selection := m.restoreFocusedTreeRow(previousCursor, true)
+		autoScan := m.autoScanCmd()
 		if m.imageUpdates.lastCheck.IsZero() && (m.settings.ImageUpdates.Startup || m.provider.Host().ID == "demo") && m.imageUpdates.cancel == nil {
 			check := m.checkImageUpdates(m.snapshotContainers(), false)
-			return m, tea.Batch(selection, check)
+			return m, tea.Batch(selection, check, autoScan)
+		}
+		if autoScan != nil {
+			return m, tea.Batch(selection, autoScan)
 		}
 		return m, selection
 	case standaloneEditMsg:
@@ -2371,6 +2393,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.connectedSystem = msg.system
 		m.systemEpoch++
 		m.imageUpdates = imageUpdateView{}
+		m.resetVulnsForSystem()
 		m.activityLog = nil
 		m.overlay = overlayNone
 		m.resetDockerState()
@@ -2706,6 +2729,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openEditSelection()
 	case "F":
 		return m.openFilesBrowser()
+	case "V":
+		return m.openVulnsForSelected()
 	}
 	return m, nil
 }
@@ -2763,6 +2788,8 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.overlay {
 	case overlayFiles:
 		return m.handleFilesKey(msg)
+	case overlayVulns:
+		return m.handleVulnsKey(msg)
 	case overlayImageUpdates:
 		return m.handleImageUpdatesKey(msg)
 	case overlayFilter:
@@ -3648,6 +3675,9 @@ func (m Model) settingsTextFieldValue(label string) string {
 	if field := notificationSettingField(&m.settingsDraft.Notifications, label); field != nil {
 		return *field
 	}
+	if label == "Ignored vulnerabilities" {
+		return m.settingsDraft.Security.Ignored
+	}
 	if label == "Registry concurrency" {
 		return strconv.Itoa(m.settingsDraft.ImageUpdates.Options().Concurrency)
 	}
@@ -3670,6 +3700,10 @@ func (m *Model) setSettingsTextFieldValue(label, value string) {
 	}
 	if field := notificationSettingField(&m.settingsDraft.Notifications, label); field != nil {
 		*field = strings.TrimSpace(value)
+		return
+	}
+	if label == "Ignored vulnerabilities" {
+		m.settingsDraft.Security.Ignored = strings.Join(strings.Fields(value), " ")
 		return
 	}
 	if label == "Registry concurrency" {
@@ -4524,6 +4558,14 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 		return m.openDashboardOverlay()
 	case actions.BrowseFiles:
 		return m.openFilesBrowser()
+	case actions.ScanImage:
+		return m.openVulnsForSelected()
+	case actions.VulnOverview:
+		return m.openVulnsOverview()
+	case actions.ScanAllImages:
+		next, cmd := m.openVulnsOverview()
+		nm := next.(Model)
+		return nm, tea.Batch(cmd, nm.scanAllImagesCmd())
 	case actions.StartStop, actions.Restart, actions.Pause, actions.Kill:
 		return m, m.containerActionCmd(id)
 	case actions.Delete:
@@ -4912,6 +4954,7 @@ func (m Model) settingsRows() []settingsRow {
 	}
 	rows = append(rows, imageUpdateSettingsRows(settings.ImageUpdates)...)
 	rows = append(rows, notificationSettingsRows(settings.Notifications)...)
+	rows = append(rows, securitySettingsRows(settings.Security)...)
 	rows = append(rows,
 		settingsRow{label: "Diagnostics", kind: settingsRowSection},
 		settingsRow{label: "App log", value: settings.AppLog.String()},
@@ -5110,6 +5153,8 @@ func (m *Model) cycleSetting(index, direction int) {
 		m.settingsDraft.ModalShadow = !m.settingsDraft.ModalShadow
 	case "Upload owner":
 		m.settingsDraft.UploadOwner = files.UploadOwner(modIndex(int(m.settingsDraft.UploadOwner)+direction, 3))
+	case "Vulnerability scanner", "Scan automatically", "Unfixed findings", "Security alerts":
+		cycleSecuritySetting(&m.settingsDraft.Security, row.label, direction)
 	case "Vim mode":
 		m.settingsDraft.CreateVim = !m.settingsDraft.CreateVim
 	case "App log":
@@ -6864,18 +6909,20 @@ func commandCategoryPriority(category string) int {
 		return 1
 	case "Docker Resources":
 		return 2
-	case "Container Info":
+	case "Security":
 		return 3
-	case "Navigation":
+	case "Container Info":
 		return 4
-	case "Settings":
+	case "Navigation":
 		return 5
-	case "System":
+	case "Settings":
 		return 6
-	case "Utility":
+	case "System":
 		return 7
-	default:
+	case "Utility":
 		return 8
+	default:
+		return 9
 	}
 }
 

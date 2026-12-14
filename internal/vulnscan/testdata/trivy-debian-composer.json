@@ -1,0 +1,288 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.77.0"
+ },
+ "ReportID": "01a274cd-3f99-77d5-a019-224650d170f9",
+ "CreatedAt": "2026-12-14T07:45:37.945515548-06:00",
+ "ArtifactID": "sha256:11199ef014d4b00beb3979bbced2614251e7f0aace756af122ad9d06ba8a524a",
+ "ArtifactName": "ckulka/baikal:nginx",
+ "ArtifactType": "container_image",
+ "Metadata": {
+  "Size": 223250432,
+  "OS": {
+   "Family": "debian",
+   "Name": "13.2"
+  },
+  "ImageID": "sha256:1a901125d121a3e414cda87c617bd322c57ae86b9d2aedbff7b3a7ac84bb23aa",
+  "RepoTags": [
+   "ckulka/baikal:nginx"
+  ],
+  "RepoDigests": [
+   "ckulka/baikal@sha256:1a901125d121a3e414cda87c617bd322c57ae86b9d2aedbff7b3a7ac84bb23aa"
+  ],
+  "Reference": "ckulka/baikal:nginx"
+ },
+ "Results": [
+  {
+   "Target": "ckulka/baikal:nginx (debian 13.2)",
+   "Class": "os-pkgs",
+   "Type": "debian",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2026-109518",
+     "PkgName": "apt",
+     "InstalledVersion": "3.0.3",
+     "FixedVersion": "3.0.4",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-109518",
+     "Title": "apt: apt: Remote code execution via hard link reuse during package download retries",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2011-3374",
+     "PkgName": "apt",
+     "InstalledVersion": "3.0.3",
+     "Status": "affected",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2011-3374",
+     "Title": "It was found that apt-key in apt, all versions, do not correctly valid ...",
+     "Description": "It was found that apt-key in apt, all versions, do not correctly validate gpg keys with the master keyring, leading to a potential man-in-the-middle attack.",
+     "Severity": "LOW"
+    },
+    {
+     "VulnerabilityID": "TEMP-0841856-B18BAF",
+     "PkgName": "bash",
+     "InstalledVersion": "5.2.37-2+b5",
+     "Status": "affected",
+     "PrimaryURL": "https://security-tracker.debian.org/tracker/TEMP-0841856-B18BAF",
+     "Title": "[Privilege escalation possible to other user than root]",
+     "Severity": "LOW"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-53612",
+     "PkgName": "bsdutils",
+     "InstalledVersion": "1:2.41-5",
+     "FixedVersion": "2.41.5-0+deb13u1",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53612",
+     "Title": "util-linux: util-linux: TOCTOU in the mount program when applying post-mount ownership/mode changes",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-53613",
+     "PkgName": "bsdutils",
+     "InstalledVersion": "1:2.41-5",
+     "FixedVersion": "2.41.5-0+deb13u1",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613",
+     "Title": "util-linux: TOCTOU in the mount program via ancestor directory swap on target path",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-53614",
+     "PkgName": "bsdutils",
+     "InstalledVersion": "1:2.41-5",
+     "FixedVersion": "2.41.5-0+deb13u1",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53614",
+     "Title": "util-linux: util-linux: SUID mount(8) allows nosuid/noexec bypass via LIBMOUNT_FORCE_MOUNT2",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-76642",
+     "PkgName": "bsdutils",
+     "InstalledVersion": "1:2.41-5",
+     "Status": "affected",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-76642",
+     "Title": "util-linux: util-linux: failed external mount helper still runs privileged X-mount post-hooks",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-13595",
+     "PkgName": "bsdutils",
+     "InstalledVersion": "1:2.41-5",
+     "FixedVersion": "2.41.5-0+deb13u1",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-13595",
+     "Title": "util-linux: util-linux: heap use-after-free in libblkid nested partition probing",
+     "Severity": "MEDIUM"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-3184",
+     "PkgName": "bsdutils",
+     "InstalledVersion": "1:2.41-5",
+     "Status": "affected",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-3184",
+     "Title": "util-linux: util-linux: Access control bypass due to improper hostname canonicalization",
+     "Severity": "MEDIUM"
+    },
+    {
+     "VulnerabilityID": "CVE-2025-14104",
+     "PkgName": "bsdutils",
+     "InstalledVersion": "1:2.41-5",
+     "FixedVersion": "2.41.3-1",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-14104",
+     "Title": "util-linux: util-linux: Heap buffer overread in setpwnam() when processing 256-byte usernames",
+     "Description": "A flaw was found in util-linux. This vulnerability allows a heap buffer overread when processing 256-byte usernames, specifically within the `setpwnam()` function, affecting SUID (Set User ID) login-u",
+     "Severity": "LOW"
+    },
+    {
+     "VulnerabilityID": "DSA-6572-1",
+     "PkgName": "ca-certificates",
+     "InstalledVersion": "20250419",
+     "FixedVersion": "20250419+deb13u1",
+     "Status": "fixed",
+     "Title": "ca-certificates - security update",
+     "Description": "Description Not Available",
+     "Severity": "UNKNOWN"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-124335",
+     "PkgName": "curl",
+     "InstalledVersion": "8.14.1-2+deb13u2",
+     "Status": "affected",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-124335",
+     "Title": "schannel refcount UAF",
+     "Description": "In Schannel builds of libcurl, multi-threaded applications that share the TLS session cache between threads can hit a heap use-after-free, and later a double free.",
+     "Severity": "UNKNOWN"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-111497",
+     "PkgName": "libbrotli1",
+     "InstalledVersion": "1.1.0-2+b7",
+     "FixedVersion": "1.1.0-2+deb13u1",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-111497",
+     "Title": "brotli: Out-of-Bounds Write in Google Brotli Decoder",
+     "Severity": "CRITICAL"
+    },
+    {
+     "VulnerabilityID": "CVE-2025-66382",
+     "PkgName": "libexpat1",
+     "InstalledVersion": "2.7.1-2",
+     "Status": "fix_deferred",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-66382",
+     "Title": "libexpat: libexpat: Denial of service via crafted file processing",
+     "Description": "In libexpat through 2.7.3, a crafted file with an approximate size of 2 MiB can lead to dozens of seconds of processing time.",
+     "Severity": "MEDIUM"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-121481",
+     "PkgName": "libssl3t64",
+     "InstalledVersion": "3.5.4-1~deb13u1",
+     "Status": "fix_deferred",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-121481",
+     "Title": "openssl: openssl: Out-of-bounds write via integer overflow in EVP_EncodeBlock()",
+     "Severity": "LOW"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-36849",
+     "PkgName": "libtiff6",
+     "InstalledVersion": "4.7.0-3+deb13u1",
+     "Status": "will_not_fix",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-36849",
+     "Title": "[Denial of Service via large SamplesPerPixel tag]",
+     "Description": "[Denial of Service via large SamplesPerPixel tag]",
+     "Severity": "MEDIUM"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-6653",
+     "PkgName": "libxml2",
+     "InstalledVersion": "2.12.7+dfsg+really2.9.14-2.1+deb13u2",
+     "Status": "affected",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-6653",
+     "Title": "libxml2: mingw-libxml2: libxml2: Denial of Service via crafted XML input due to use-after-free",
+     "Description": "Use After Free in libxml2's xmlParseInternalSubset from GNOME libxml2 version 2.9.11 to 2.11.0 allows a remote attacker to cause a denial-of-service via maliciously crafted XML input with improper ent",
+     "Severity": "CRITICAL"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-9538",
+     "PkgName": "perl-base",
+     "InstalledVersion": "5.40.1-6",
+     "Status": "fix_deferred",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-9538",
+     "Title": "perl-Archive-Tar: perl-Archive-Tar: Denial of Service via crafted tar header with large entry size",
+     "Severity": "HIGH"
+    }
+   ]
+  },
+  {
+   "Target": "var/www/baikal/vendor/composer/installed.json",
+   "Class": "lang-pkgs",
+   "Type": "composer-vendor",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2026-109413",
+     "PkgName": "symfony/yaml",
+     "InstalledVersion": "v6.4.13",
+     "FixedVersion": "3.0.0, 5.2.0, 5.4.54, 6.2.0, 7.3.0, 5.3.0, 7.2.0, 7.4.0, 8.1.6, 6.3.0, 5.0.0, 5.1.0, 5.4.0, 6.1.0, 4.0.0, 6.4.0, 7.1.0, 7.4.18, 8.1.0, 6.4.45",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-109413",
+     "Title": "symfony/yaml: symfony/yaml: Denial of Service via deeply nested inline collections",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-45133",
+     "PkgName": "symfony/yaml",
+     "InstalledVersion": "v6.4.13",
+     "FixedVersion": "5.0.0, 7.4.0, 8.0.12, 4.0.0, 5.1.0, 5.4.52, 6.1.0, 6.4.0, 5.2.0, 7.2.0, 7.3.0, 7.4.12, 3.0.0, 5.3.0, 5.4.0, 6.2.0, 6.3.0, 6.4.40, 7.1.0",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-45133",
+     "Title": "Symfony is a PHP framework for web and console applications and a set  ...",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-45304",
+     "PkgName": "symfony/yaml",
+     "InstalledVersion": "v6.4.13",
+     "FixedVersion": "7.3.0, 7.4.12, 4.0.0, 5.0.0, 5.3.0, 5.4.0, 7.4.0, 8.0.12, 3.0.0, 5.2.0, 6.2.0, 6.4.40, 6.3.0, 6.4.0, 7.1.0, 5.1.0, 5.4.52, 6.1.0, 7.2.0",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-45304",
+     "Title": "Symfony is a PHP framework for web and console applications and a set  ...",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-45305",
+     "PkgName": "symfony/yaml",
+     "InstalledVersion": "v6.4.13",
+     "FixedVersion": "5.1.0, 6.2.0, 6.4.0, 5.4.0, 6.3.0, 7.4.0, 7.1.0, 5.2.0, 5.3.0, 7.2.0, 7.3.0, 7.4.12, 8.0.12, 5.4.52, 6.1.0, 6.4.40, 3.0.0, 4.0.0, 5.0.0",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-45305",
+     "Title": "Symfony is a PHP framework for web and console applications and a set  ...",
+     "Severity": "HIGH"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-123792",
+     "PkgName": "symfony/yaml",
+     "InstalledVersion": "v6.4.13",
+     "FixedVersion": "5.0.0, 5.2.0, 7.1.0, 7.4.0, 7.4.23, 8.1.11, 5.3.0, 5.4.0, 6.3.0, 7.2.0, 3.0.0, 4.0.0, 7.3.0, 8.1.0, 6.4.50, 5.1.0, 5.4.56, 6.1.0, 6.2.0, 6.4.0",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-123792",
+     "Title": "The Symfony Yaml componentsInlineandParser, parse some YAML documents  ...",
+     "Severity": "UNKNOWN"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-24425",
+     "PkgName": "twig/twig",
+     "InstalledVersion": "v3.14.2",
+     "FixedVersion": "3.0.0, 3.26.0",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-24425",
+     "Title": "Twig versions 2.16.x and 3.9.0 through 3.25.x contain a sandbox bypass ...",
+     "Severity": "CRITICAL"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-46627",
+     "PkgName": "twig/twig",
+     "InstalledVersion": "v3.14.2",
+     "FixedVersion": "2.0.0, 3.0.0, 3.26.0",
+     "Status": "fixed",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-46627",
+     "Title": "Twig is a template language for PHP. Prior to 3.26.0, the Twig sandbox ...",
+     "Severity": "MEDIUM"
+    }
+   ]
+  }
+ ]
+}

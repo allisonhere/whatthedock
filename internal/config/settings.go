@@ -13,6 +13,7 @@ const settingsFileName = "settings.json"
 type Settings struct {
 	ImageUpdates   ImageUpdateSettings  `json:"imageUpdates,omitempty"`
 	Notifications  NotificationSettings `json:"notifications,omitempty"`
+	Security       SecuritySettings     `json:"security,omitempty"`
 	Theme          string               `json:"theme,omitempty"`
 	GraphStyle     string               `json:"graphStyle,omitempty"`
 	GraphColor     string               `json:"graphColor,omitempty"`

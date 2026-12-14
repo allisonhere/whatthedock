@@ -1,0 +1,106 @@
+package vulnscan
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/allisonhere/whatthedock/internal/registry"
+)
+
+// Scanner is what the UI drives; Trivy is the real one, tests use a fake.
+type Scanner interface {
+	Info(ctx context.Context) (Info, error)
+	Scan(ctx context.Context, target Target, progress func(string)) (Report, error)
+}
+
+// Image is what WhatTheDock knows about an image it wants scanned.
+type Image struct {
+	ID          string   // sha256:…
+	Name        string   // nginx:alpine
+	RepoDigests []string // nginx@sha256:…
+}
+
+// Where describes the system the image lives on.
+type Where struct {
+	// DockerHost is the socket WhatTheDock talks to: the local daemon, or
+	// the local end of an SSH tunnel.
+	DockerHost string
+	// Remote is set for SSH systems: reading through the daemon would stream
+	// the whole image over SSH, so a registry pull by digest comes first.
+	Remote bool
+	// Login supplies saved registry credentials.
+	Login registry.Login
+}
+
+// Targets lists the ways to reach an image, best first.
+//
+// A local image is read from the daemon by ID: it's exactly what runs, and
+// nothing is downloaded. On an SSH system the registry copy by digest comes
+// first (same content, fetched directly to this machine), and the tunnel is
+// the fallback for images that aren't in any registry.
+func Targets(img Image, where Where) []Target {
+	daemonRef := img.ID
+	if daemonRef == "" {
+		daemonRef = img.Name
+	}
+	daemon := Target{Ref: daemonRef, Source: SourceDaemon, DockerHost: where.DockerHost, Image: img.Name, ImageID: img.ID}
+	if !where.Remote {
+		return []Target{daemon}
+	}
+	var out []Target
+	for _, rd := range orderedDigests(img) {
+		host, _ := registry.SplitRef(rd)
+		t := Target{Ref: rd, Source: SourceRegistry, Image: img.Name, ImageID: img.ID}
+		if where.Login != nil {
+			if user, pass, ok := where.Login(registry.LoginHost(host)); ok {
+				t.Username, t.Password = user, pass
+			}
+		}
+		out = append(out, t)
+	}
+	return append(out, daemon)
+}
+
+// orderedDigests puts the digest from the image's own repository first.
+func orderedDigests(img Image) []string {
+	wantHost, wantRepo := registry.SplitRef(img.Name)
+	var first, rest []string
+	for _, rd := range img.RepoDigests {
+		name, dgst, ok := strings.Cut(rd, "@")
+		if !ok || !strings.HasPrefix(dgst, "sha256:") {
+			continue
+		}
+		host, repo := registry.SplitRef(name)
+		if registry.LoginHost(host) == registry.LoginHost(wantHost) && repo == wantRepo {
+			first = append(first, rd)
+		} else {
+			rest = append(rest, rd)
+		}
+	}
+	return append(first, rest...)
+}
+
+// ScanImage tries each target in turn until one works. A registry that
+// refuses or doesn't have the image falls through to the next way; the last
+// error is returned when none work.
+func ScanImage(ctx context.Context, s Scanner, targets []Target, progress func(string)) (Report, error) {
+	if len(targets) == 0 {
+		return Report{}, errors.New("nothing to scan")
+	}
+	var last error
+	for _, t := range targets {
+		r, err := s.Scan(ctx, t, progress)
+		if err == nil {
+			return r, nil
+		}
+		if ctx.Err() != nil || errors.Is(err, ErrNoScanner) {
+			return Report{}, err
+		}
+		last = err
+		if progress != nil && t.Source == SourceRegistry {
+			progress("registry copy unavailable, trying the next way")
+		}
+	}
+	return Report{}, last
+}

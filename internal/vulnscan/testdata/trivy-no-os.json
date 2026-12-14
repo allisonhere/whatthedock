@@ -1,0 +1,19 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.77.0"
+ },
+ "ReportID": "01a274cd-427f-7ba1-8d0e-1e17fac1ac2d",
+ "CreatedAt": "2026-12-14T07:45:38.687764487-06:00",
+ "ArtifactID": "sha256:53dbdcd09d482003e7bbe3c0164aa68670a0abfef64d5c13a822a8b6515a34b3",
+ "ArtifactName": "docker.io/library/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4",
+ "ArtifactType": "container_image",
+ "Metadata": {
+  "Size": 4679680,
+  "ImageID": "sha256:aaef90e065235eb0b2d9938be85d1b81add2902cf89affe2cdfa19be33476ac0",
+  "RepoDigests": [
+   "busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+  ],
+  "Reference": "busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
+ }
+}

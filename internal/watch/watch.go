@@ -22,6 +22,7 @@ import (
 	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/allisonhere/whatthedock/internal/notify"
 	"github.com/allisonhere/whatthedock/internal/ui"
+	"github.com/allisonhere/whatthedock/internal/vulnscan"
 )
 
 // Deps are the watcher's connections to the outside world, replaceable in
@@ -39,6 +40,10 @@ type Deps struct {
 	Notify func(context.Context, config.NotificationSettings, notify.Message) error
 	Log    func(format string, args ...any)
 	Now    func() time.Time
+	// Scanner finds the vulnerability scanner for a security round;
+	// VulnCache keeps reports (shared with the TUI by default).
+	Scanner   func() (vulnscan.Scanner, error)
+	VulnCache *vulnscan.Cache
 }
 
 func (d *Deps) defaults() {
@@ -56,6 +61,12 @@ func (d *Deps) defaults() {
 	}
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.Scanner == nil {
+		d.Scanner = defaultScanner
+	}
+	if d.VulnCache == nil {
+		d.VulnCache = defaultVulnCache(d.SettingsPath)
 	}
 }
 
@@ -95,6 +106,8 @@ type systemWatcher struct {
 	// unreachable marks an outage already notified, so a host that stays
 	// down produces one alert, not one per retry.
 	unreachable bool
+	// scannerMissingLogged stops a missing Trivy being logged every round.
+	scannerMissingLogged bool
 }
 
 func (w *systemWatcher) settings() config.Settings {
@@ -191,6 +204,11 @@ func (w *systemWatcher) session(ctx context.Context, provider app.Provider) {
 	// (re-read each time, so Settings changes apply without a restart).
 	nextCheck := time.NewTimer(time.Minute)
 	defer nextCheck.Stop()
+	// Security rounds: a few minutes in, then hourly; each round only
+	// rescans images whose report is a day old or predates the database.
+	var scanning sync.Mutex
+	nextScan := time.NewTimer(3 * time.Minute)
+	defer nextScan.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -225,6 +243,14 @@ func (w *systemWatcher) session(ctx context.Context, provider app.Provider) {
 		case <-nextCheck.C:
 			runCheck()
 			nextCheck.Reset(w.settings().ImageUpdates.CheckInterval())
+		case <-nextScan.C:
+			if scanning.TryLock() {
+				go func() {
+					defer scanning.Unlock()
+					w.scanRunning(ctx, provider)
+				}()
+			}
+			nextScan.Reset(time.Hour)
 		}
 	}
 }
@@ -374,6 +400,9 @@ func sendNotification(ctx context.Context, settings config.NotificationSettings,
 type state struct {
 	mu       sync.Mutex
 	Notified map[string]string `json:"notifiedUpdates"`
+	// Findings holds the vulnerability IDs already announced per
+	// system/image (see security.go).
+	Findings map[string][]string `json:"notifiedFindings,omitempty"`
 }
 
 func statePath(settingsPath string) string {

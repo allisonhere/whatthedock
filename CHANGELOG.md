@@ -3,6 +3,29 @@
 Notable changes to WhatTheDock. Versions follow the git tags; patch releases that
 only re-cut a build are folded into the nearest entry.
 
+## [Unreleased]
+
+### Added
+- Vulnerability scanning: `V` on a container scans its image with Trivy (when
+  installed; it says how to install it when not) and lists findings most
+  severe first, with the installed and fixed versions. Filter by severity
+  (`Tab`), fixable only (`f`) or search (`/`); `Enter` shows the advisory,
+  `o` opens it, `c` copies the ID, `i` ignores an ID everywhere. Reports are
+  cached by image ID and reused until Trivy's database changes. The Inspector
+  shows the counts, the tree marks images with critical or high findings, and
+  the Dashboard's Fleet card counts them. Scanning runs on this machine; on SSH
+  systems the image is read from its registry by digest, falling back to the
+  tunnel.
+- Vulnerability overview (`Ctrl+K`): every image on the system with its
+  counts, worst first; `a` scans them all in the background, one at a time.
+- Image Updates: `V` scans the exact digest an available update would deploy
+  and shows what it fixes or adds compared with the running image, also on
+  the deploy review.
+- Settings → Security: turn scanning off, scan new images automatically, hide
+  unfixed findings, edit ignored IDs, and set the `whatthedock watch` alert
+  level. With alerts on, `watch` rescans running images daily and notifies
+  about new critical (or high) findings once each.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

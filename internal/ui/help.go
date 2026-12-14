@@ -50,6 +50,7 @@ var helpSections = []helpSection{
 			{"o", "open selected port, mount, or compose path"},
 			{"e", "open shell in selected running container"},
 			{"F", "browse the selected container's files beside this machine's"},
+			{"V", "scan the selected container's image for known vulnerabilities (needs Trivy)"},
 			{"q / Ctrl+C", "quit"},
 		},
 	},
@@ -153,6 +154,20 @@ var helpSections = []helpSection{
 			{"Files Delete", "delete (asks first)"},
 			{"Files v / e", "view a text file / edit it in $EDITOR"},
 			{"Files / s S . ~ :", "filter, sort, reverse, hidden files, home, go to path"},
+		},
+	},
+	{
+		Title: "Vulnerabilities",
+		Entries: []helpEntry{
+			{"V", "scan the selected container's image and list its findings"},
+			{"Vulns Tab", "cycle severity: all, critical, high+, medium+"},
+			{"Vulns f / h", "fixable only / show ignored and hidden findings"},
+			{"Vulns / Enter", "search / details of a finding"},
+			{"Vulns o / c", "open the advisory / copy the vulnerability ID"},
+			{"Vulns i", "ignore a vulnerability ID everywhere, or stop ignoring it"},
+			{"Vulns r / x", "rescan / cancel queued scans"},
+			{"Vulns overview a", "scan every image on the system (Ctrl+K: vulnerability overview)"},
+			{"Image Updates V", "scan an available update and show what it fixes"},
 		},
 	},
 	{

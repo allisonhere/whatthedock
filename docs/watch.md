@@ -75,6 +75,14 @@ name).
 - Each kind of alert is sent at most once an hour per container.
 - Which update versions you've already been told about is kept in
   `watch-state.json` next to `settings.json`.
+- **Vulnerability alerts** are off until you set Settings → Security →
+  Security alerts to *critical* or *high*. Running images are then scanned
+  with [Trivy](https://trivy.dev) a few minutes after connecting, and again
+  once a report is a day old or Trivy's database has changed. One alert per
+  round lists the new findings at that level by image. A finding is reported
+  once; if it goes away and later returns, it's reported again. Ignored IDs
+  are left out. Trivy must be on the PATH of the service (or in
+  `~/.local/bin`).
 
 On macOS, `install-service` isn't supported yet. Run `whatthedock watch`
 under launchd or another service manager.
