@@ -6,6 +6,13 @@ only re-cut a build are folded into the nearest entry.
 ## [Unreleased]
 
 ### Added
+- Stack actions: on a stack row, `s`, `Alt+r` and `Alt+p` start/stop, restart
+  or pause every container in the stack, and `u` pulls and recreates the whole
+  stack (`docker compose pull`, then `up -d`). Previously these keys on a stack
+  row acted on whichever container had been selected before.
+- Multi-select: `Space` marks container rows (shown with `✓`). While any are
+  marked, `s`, `Alt+r`, `Alt+p` and Kill act on all of them. `Esc` clears the
+  marks. Failures are reported per container without stopping the rest.
 - The Systems overlay (`S`) shows each system as up or down, with its round
   trip, engine version, running/stopped/unhealthy container counts, stacks,
   images and host CPU/RAM. Press `r` to refresh.

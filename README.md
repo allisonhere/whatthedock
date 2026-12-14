@@ -158,13 +158,13 @@ That is usually faster than remembering every key.
 | `Tab` / `Shift+Tab` | Move between panes |
 | `Left` / `Right` | Move between panes |
 | `Enter` | Open/select the focused item |
-| `Space` | Expand/collapse a stack row; pause/resume logs in Logs |
+| `Space` | Expand/collapse a stack row; mark/unmark a container row; pause/resume logs in Logs |
 | `/` | Filter containers and stacks. With Logs focused, filter log lines. |
-| `Esc` | Clear a container or log filter |
+| `Esc` | Clear marks, then a container or log filter |
 | `r` | Refresh Docker state |
-| `s` | Start/stop the selected container |
-| `Alt+r` | Restart the selected container |
-| `Alt+p` | Pause or unpause the selected container (Kill is in `Ctrl+K`) |
+| `s` | Start/stop the selected container, the whole stack on a stack row, or every marked container |
+| `Alt+r` | Restart the selected container, stack, or marked containers |
+| `Alt+p` | Pause or unpause the selected container, stack, or marked containers (Kill is in `Ctrl+K`) |
 | `n` | Create a container or Compose service |
 | `t` | Deploy from a template (opens the create form prefilled) |
 | `E` | Docker activity: recent container events since launch |
@@ -173,7 +173,7 @@ That is usually faster than remembering every key.
 | `y` | Yank the selected container's configuration (Container Clipboard) |
 | `P` | Paste the yanked container onto the current host |
 | `D` | Delete the selected container/service; on a stack row, delete the whole stack |
-| `u` | Replicate with the existing pull-and-recreate flow |
+| `u` | Replicate with the existing pull-and-recreate flow; on a stack row, pull and recreate the whole stack |
 | `U` | Open Docker Image Updates to review and deploy an exact digest |
 | `I` | Ignore or unignore image updates for the selected container, removing its update indicator |
 | `O` | Turn automatic image updates on or off for the selected container (see [Watch](#alerts-and-automatic-updates)) |
@@ -181,6 +181,24 @@ That is usually faster than remembering every key.
 | `c` | Copy selected details |
 | `o` | Open a selected port, mount, or Compose path |
 | `q` / `Ctrl+C` | Quit |
+
+### Stacks and multiple containers
+
+On a stack row, `s`, `Alt+r` and `Alt+p` act on every container in the stack,
+and `u` pulls the latest images and recreates the services that changed
+(`docker compose pull`, then `up -d`, after a confirm).
+
+To act on any set of containers, press `Space` on each container row to mark
+it (a `✓` appears), then press `s`, `Alt+r` or `Alt+p`, or pick Kill from
+`Ctrl+K`. Marks win over the cursor: while anything is marked, these keys act
+on the marked containers wherever the cursor is. `Esc` clears the marks; they
+are also cleared when you switch systems.
+
+For a group, start/stop stops whatever is running, or starts everything if
+nothing is. Pause pauses the running ones, or unpauses them if they are all
+paused. One failure doesn't stop the rest; the status line names each
+container that failed. Containers are handled one at a time in the stack's
+order; Compose `depends_on` order isn't applied.
 
 ## Logs, Problems, And Stats
 

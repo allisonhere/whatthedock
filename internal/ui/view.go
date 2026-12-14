@@ -264,6 +264,15 @@ func (m Model) renderTree(renderer tideui.Renderer) string {
 		case rowContainer:
 			healthColor := inspectorStatusColor(*row.container)
 			baseFg := rowForeground(renderer, selected, row.muted)
+			// While anything is marked, every container row gets a mark
+			// column, so marked rows line up with the rest.
+			if len(m.marked) > 0 {
+				if m.marked[row.container.ID] {
+					prefix += healthSpan(markGlyph(renderer), activePalette.OK, baseFg) + " "
+				} else {
+					prefix += "  "
+				}
+			}
 			prefix += healthSpan(statusGlyph(*row.container), healthColor, baseFg) + " "
 			suffix = healthSpan(statusText(*row.container), healthColor, baseFg)
 			if width >= 25 {
@@ -288,6 +297,14 @@ func (m Model) renderTree(renderer tideui.Renderer) string {
 	start, end := visibleRange(len(lines), m.cursor, m.treeVisibleRows())
 	content := strings.Join(lines[start:end], "\n")
 	return m.withPaneActionStrip(renderer, paneTree, width, content)
+}
+
+// markGlyph is the tree's mark for a container selected for group actions.
+func markGlyph(renderer tideui.Renderer) string {
+	if renderer.Styles.PlainUI {
+		return "*"
+	}
+	return "✓"
 }
 
 // visibleRange returns the [start, end) window of size at most limit that
@@ -3176,7 +3193,9 @@ func (m Model) replicateOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	width := min(72, max(40, m.width-8))
 	contentWidth := width - 4
 	prompt := "No container selected."
-	if selected := m.selectedContainer(); selected != nil {
+	if project := m.replicateProject; project != "" {
+		prompt = "Pull the latest images for stack " + project + " and recreate the services that changed?"
+	} else if selected := m.selectedContainer(); selected != nil {
 		target := selected.DisplayName()
 		if selected.Compose.Project != "" {
 			target = selected.Compose.Service

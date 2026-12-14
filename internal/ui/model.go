@@ -382,6 +382,13 @@ type Model struct {
 	focusedTreeKey treeRowKey
 	problemCursor  int
 	collapsed      map[string]bool
+	// marked is the set of containers marked with Space in the tree.
+	// Start/stop, restart, pause and kill act on all of them when any are
+	// marked (see bulk_actions.go). Cleared on Esc and on system switch.
+	marked map[domain.ResourceID]bool
+	// replicateProject is the stack the Replicate confirm is for when it was
+	// opened from a stack row; empty for a single container.
+	replicateProject string
 	// pendingSelectProject/Service is set right after a successful Compose
 	// create/adopt, whose createDoneMsg carries no container ID (unlike a
 	// standalone create, it's run as an external `docker compose up`, not
@@ -1555,6 +1562,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		previousCursor := m.cursor
 		m.snapshot = msg.snapshot
+		m.pruneMarks()
 		m.rows = m.buildRows()
 		if m.pendingSelectProject != "" || m.pendingSelectService != "" {
 			// A stack create/edit has no single service to land on (see
@@ -2471,6 +2479,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case "esc":
+		if m.focus == paneTree && len(m.marked) > 0 {
+			m.clearMarks()
+			m.status, m.statusErr = "marks cleared", false
+			return m, nil
+		}
 		if m.focus == paneTree && m.filter != "" {
 			cmd := m.applyTreeFilter("")
 			return m, cmd
@@ -2488,6 +2501,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				previousCursor := m.cursor
 				m.rows = m.buildRows()
 				return m, m.restoreFocusedTreeRow(previousCursor, false)
+			}
+			// Space marks a container for group actions, the same key that
+			// selects rows in the curators and Image Updates.
+			if row := m.currentRow(); row != nil && row.container != nil {
+				m.toggleMark()
+				return m, nil
 			}
 		} else if m.mode == activityLogs {
 			m.focus = paneActivity
@@ -2601,13 +2620,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "o":
 		m.openOpenOverlay()
 	case "alt+r":
-		return m, m.actionCmd(actions.Restart, "restart")
+		return m, m.containerActionCmd(actions.Restart)
 	case "alt+p":
-		return m, m.actionCmd(actions.Pause, m.pauseLabel())
+		return m, m.containerActionCmd(actions.Pause)
 	case "r":
 		return m, m.refreshCmd()
 	case "s":
-		return m, m.actionCmd(actions.StartStop, m.startStopLabel())
+		return m, m.containerActionCmd(actions.StartStop)
 	case "l":
 		m.focus = paneActivity
 		m.mode = activityLogs
@@ -2642,9 +2661,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.openDeleteForSelectedContainer()
 	case "u":
-		if selected := m.selectedContainer(); selected != nil {
-			m.overlay = overlayReplicate
-		}
+		m.openReplicate()
 	case "U":
 		// Shift of Replicate's u: the reviewed, digest-bound alternative
 		// to pull-and-recreate.
@@ -3052,9 +3069,27 @@ func (m Model) handleReplicateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.overlay = overlayNone
 	case "y":
 		m.overlay = overlayNone
+		if project := m.replicateProject; project != "" {
+			m.replicateProject = ""
+			return m.startStackReplicate(project)
+		}
 		return m.startReplicate()
 	}
 	return m, nil
+}
+
+// openReplicate opens the Replicate confirm for the stack under the cursor
+// (pull and recreate every service) or for the selected container.
+func (m *Model) openReplicate() {
+	m.replicateProject = ""
+	if row := m.currentRow(); row != nil && row.kind == rowProject {
+		m.replicateProject = row.project
+		m.overlay = overlayReplicate
+		return
+	}
+	if selected := m.selectedContainer(); selected != nil {
+		m.overlay = overlayReplicate
+	}
 }
 
 // startDelete dispatches to the Compose (real removal: stop/remove the
@@ -4371,6 +4406,7 @@ func systemAuthLabel(auth string) string {
 
 func (m *Model) resetDockerState() {
 	m.deleteContainer, m.deleteProject, m.deleteFiles = nil, "", nil
+	m.clearMarks()
 	m.loading = true
 	m.snapshot = domain.Snapshot{}
 	m.rows = nil
@@ -4472,23 +4508,15 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 		return m.openEditSelection()
 	case actions.ShowDashboard:
 		return m.openDashboardOverlay()
-	case actions.StartStop:
-		return m, m.actionCmd(actions.StartStop, m.startStopLabel())
-	case actions.Restart:
-		return m, m.actionCmd(actions.Restart, "restart")
-	case actions.Pause:
-		return m, m.actionCmd(actions.Pause, m.pauseLabel())
-	case actions.Kill:
-		return m, m.actionCmd(actions.Kill, "kill")
+	case actions.StartStop, actions.Restart, actions.Pause, actions.Kill:
+		return m, m.containerActionCmd(id)
 	case actions.Delete:
 		if m.selectedContainer() != nil {
 			m.captureDeleteTarget()
 			m.openDeleteForSelectedContainer()
 		}
 	case actions.Replicate:
-		if selected := m.selectedContainer(); selected != nil {
-			m.overlay = overlayReplicate
-		}
+		m.openReplicate()
 	case actions.RestoreBackup:
 		return m.openRestoreComposeConfirm()
 	case actions.Clone:
