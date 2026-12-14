@@ -304,7 +304,23 @@ func renderProbeGroups(groups []probeGroup, surface, fg lipgloss.Color, indent, 
 		}
 		used += need
 	}
+	// Pad to the full width so a striped system's background spans the
+	// whole row rather than stopping where the text ends.
+	if used < width {
+		b.WriteString(pad.Render(strings.Repeat(" ", width-used)))
+	}
 	return b.String()
+}
+
+// systemStripeSurface is system index's background in the Systems list:
+// every other system gets the same subtle stripe the Inspector uses
+// (altRowBackground), applied to both of its lines so a system reads as
+// one block.
+func systemStripeSurface(surface lipgloss.Color, index int) lipgloss.Color {
+	if index%2 == 1 {
+		return altRowBackground(surface)
+	}
+	return surface
 }
 
 // systemRowSuffix is the selectable row's plain-text suffix: where the

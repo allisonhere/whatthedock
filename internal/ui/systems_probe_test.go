@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allisonhere/whatthedock/internal/app"
@@ -199,5 +200,30 @@ func TestProbeProviderCollectsCountsAndEngineInfo(t *testing.T) {
 	}
 	if probe.engine != info {
 		t.Fatalf("engine = %+v, want %+v", probe.engine, info)
+	}
+}
+
+func TestSystemStripeSurfaceAlternatesPerSystem(t *testing.T) {
+	surface := lipgloss.Color("#1e2228")
+	if got := systemStripeSurface(surface, 0); got != surface {
+		t.Fatalf("system 0 surface = %q, want panel surface %q", got, surface)
+	}
+	if got := systemStripeSurface(surface, 2); got != surface {
+		t.Fatalf("system 2 surface = %q, want panel surface %q", got, surface)
+	}
+	alt := systemStripeSurface(surface, 1)
+	if alt == surface || alt != altRowBackground(surface) {
+		t.Fatalf("system 1 surface = %q, want the inspector-style stripe %q", alt, altRowBackground(surface))
+	}
+	if got := systemStripeSurface(surface, 3); got != alt {
+		t.Fatalf("system 3 surface = %q, want stripe %q", got, alt)
+	}
+}
+
+func TestRenderProbeGroupsPadsToFullWidth(t *testing.T) {
+	// The stripe must span the whole row, not stop where the text ends.
+	line := renderProbeGroups(systemProbeGroups(systemProbe{state: systemProbeChecking}), "", "", 4, 50)
+	if got := lipgloss.Width(line); got != 50 {
+		t.Fatalf("line width = %d, want 50 (padded with the stripe background)", got)
 	}
 }

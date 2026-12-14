@@ -3470,13 +3470,19 @@ func (m Model) systemsOverlay(renderer tideui.Renderer) *tideui.Overlay {
 				prefix = "* "
 			}
 			probe := m.systemProbes[system.ID]
+			// Stripe per system, not per line: a renderer whose soft
+			// surface is this system's stripe paints the name row, and the
+			// stats line uses the same colour.
+			stripe := systemStripeSurface(surface, i)
+			rowRenderer := renderer
+			rowRenderer.Styles.Theme.Overlay = stripe
 			rows = append(rows,
-				renderer.RenderSoftRow(tideui.SoftRow{
+				rowRenderer.RenderSoftRow(tideui.SoftRow{
 					Text:     prefix + system.Name,
 					Suffix:   systemRowSuffix(system, probe),
 					Selected: i == m.systemsCursor,
 				}, contentWidth),
-				renderProbeGroups(systemProbeGroups(probe), surface, fg, 4, contentWidth),
+				renderProbeGroups(systemProbeGroups(probe), stripe, fg, 4, contentWidth),
 			)
 		}
 		rows = append(rows, "", renderer.RenderSoftHints(contentWidth,
