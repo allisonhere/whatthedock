@@ -11,7 +11,7 @@ import (
 // Scanner is what the UI drives; Trivy is the real one, tests use a fake.
 type Scanner interface {
 	Info(ctx context.Context) (Info, error)
-	Scan(ctx context.Context, target Target, progress func(string)) (Report, error)
+	Scan(ctx context.Context, target Target, progress func(Progress)) (Report, error)
 }
 
 // Image is what WhatTheDock knows about an image it wants scanned.
@@ -84,7 +84,7 @@ func orderedDigests(img Image) []string {
 // ScanImage tries each target in turn until one works. A registry that
 // refuses or doesn't have the image falls through to the next way; the last
 // error is returned when none work.
-func ScanImage(ctx context.Context, s Scanner, targets []Target, progress func(string)) (Report, error) {
+func ScanImage(ctx context.Context, s Scanner, targets []Target, progress func(Progress)) (Report, error) {
 	if len(targets) == 0 {
 		return Report{}, errors.New("nothing to scan")
 	}
@@ -99,7 +99,7 @@ func ScanImage(ctx context.Context, s Scanner, targets []Target, progress func(s
 		}
 		last = err
 		if progress != nil && t.Source == SourceRegistry {
-			progress("registry copy unavailable, trying the next way")
+			progress(Progress{Stage: StagePreparing, Note: "the registry copy wasn't available (" + err.Error() + "); trying the next way"})
 		}
 	}
 	return Report{}, last

@@ -350,7 +350,7 @@ func (m Model) vulnMark(ctr domain.Container) (string, lipgloss.Color, bool) {
 }
 
 // vulnStatusLine is the scanner state shown under the panel's title.
-func (m Model) vulnStatusLine() string {
+func (m Model) vulnStatusLine(renderer tideui.Renderer, width int) string {
 	v := m.vulns
 	switch {
 	case m.settings.Security.ScannerOff():
@@ -358,11 +358,7 @@ func (m Model) vulnStatusLine() string {
 	case v.missing:
 		return "Trivy isn't installed."
 	case v.running != nil:
-		line := "Scanning " + v.running.label + m.vulnBatchLabel() + "…"
-		if prog := v.progress.get(); prog != "" {
-			line += "  " + prog
-		}
-		return line
+		return m.vulnProgressLine(renderer, width)
 	}
 	info := v.info
 	if info.Version == "" {
@@ -372,7 +368,7 @@ func (m Model) vulnStatusLine() string {
 	if info.HasDB() {
 		line += "  ·  database " + info.DBUpdated.Local().Format("2006-01-02 15:04")
 	} else {
-		line += "  ·  the first scan downloads its database (about 80 MB)"
+		line += "  ·  the first scan downloads its database (" + vulnDBSize + ")"
 	}
 	return line
 }
@@ -405,14 +401,18 @@ func (m Model) vulnsOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	}
 	restore := rowForeground(renderer, false, false)
 	report, ok := m.vulnReport(p.imageID)
-	rows := []string{p.image + "  " + muted(short(p.imageID, 19), restore), m.vulnStatusLine()}
+	header := p.image + "  " + muted(short(p.imageID, 19), restore)
 	running, queued := m.vulnScanning(p.imageID)
+	if !ok && running {
+		// Nothing to show yet but the scan itself: give it the panel.
+		rows := append([]string{header, ""}, m.vulnProgressBlock(renderer, bodyWidth)...)
+		return vulnPanelOverlay(renderer, title, width, rows, "x cancel  Esc close (the scan keeps going)")
+	}
+	rows := []string{header, m.vulnStatusLine(renderer, bodyWidth)}
 	if !ok {
 		switch {
-		case running:
-			rows = append(rows, "", "Scanning… this takes a few seconds, or a minute on the first scan.")
 		case queued:
-			rows = append(rows, "", "Waiting for the scans ahead of it.")
+			rows = append(rows, "", fmt.Sprintf("Waiting: %s ahead of this one.", countLabel(m.vulnQueuePosition(p.imageID), "scan")))
 		case m.vulns.failed[p.imageID] != "":
 			rows = append(rows, "", healthSpan("Scan failed: "+m.vulns.failed[p.imageID], activePalette.Bad, restore), "", "Press r to try again.")
 		default:
@@ -572,7 +572,7 @@ func (m Model) vulnImagesOverlay(renderer tideui.Renderer, width, bodyWidth int)
 	if high > 0 {
 		first += "   ·   " + healthSpan(fmt.Sprintf("%d with high", high), activePalette.Warn, restore)
 	}
-	rows := []string{first, m.vulnStatusLine()}
+	rows := []string{first, m.vulnStatusLine(renderer, bodyWidth)}
 	if total == 0 {
 		rows = append(rows, "", "No containers on this system.")
 		return vulnPanelOverlay(renderer, "Vulnerabilities", width, rows, "Esc close")
@@ -665,7 +665,7 @@ func (m Model) vulnInspectorValue(ctr domain.Container) (string, lipgloss.Color)
 	running, queued := m.vulnScanning(ctr.ImageID)
 	switch {
 	case running:
-		return "scanning…", activePalette.Muted
+		return m.vulnInspectorProgress(), activePalette.Info
 	case queued:
 		return "queued", activePalette.Muted
 	}
@@ -695,4 +695,20 @@ func vulnScannedAge(t time.Time) string {
 		return ""
 	}
 	return age + " ago"
+}
+
+// vulnQueuePosition is how many scans run before key's: the running one
+// and those queued ahead of it.
+func (m Model) vulnQueuePosition(key string) int {
+	n := 0
+	if m.vulns.running != nil {
+		n++
+	}
+	for _, j := range m.vulns.queue {
+		if j.key == key {
+			break
+		}
+		n++
+	}
+	return n
 }

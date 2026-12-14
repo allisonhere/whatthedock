@@ -151,9 +151,9 @@ type ScanError struct {
 
 func (e *ScanError) Error() string { return e.Message }
 
-// Scan runs one scan. progress, when not nil, receives the scanner's status
-// lines (database download progress on a first run).
-func (t Trivy) Scan(ctx context.Context, target Target, progress func(string)) (Report, error) {
+// Scan runs one scan. progress, when not nil, receives its stage as it
+// changes, including database download progress.
+func (t Trivy) Scan(ctx context.Context, target Target, progress func(Progress)) (Report, error) {
 	if t.Path == "" {
 		return Report{}, ErrNoScanner
 	}
@@ -161,7 +161,9 @@ func (t Trivy) Scan(ctx context.Context, target Target, progress func(string)) (
 		return Report{}, fmt.Errorf("invalid image reference %q", target.Ref)
 	}
 	env := []string{}
-	args := []string{"image", "--format", "json", "--scanners", "vuln", "--no-progress"}
+	// Progress output stays on: trivy's download bar is how the database
+	// download can be shown (see trivyProgress).
+	args := []string{"image", "--format", "json", "--scanners", "vuln"}
 	switch target.Source {
 	case SourceRegistry:
 		args = append(args, "--image-src", "remote")
@@ -175,7 +177,11 @@ func (t Trivy) Scan(ctx context.Context, target Target, progress func(string)) (
 		}
 	}
 	args = append(args, "--", target.Ref)
-	out, stderr, err := t.run(ctx, &scanEnv{env: env, progress: progress}, args...)
+	var watcher io.Writer
+	if progress != nil {
+		watcher = newTrivyProgress(target, progress)
+	}
+	out, stderr, err := t.run(ctx, &scanEnv{env: env, progress: watcher}, args...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Report{}, ctx.Err()
@@ -204,7 +210,7 @@ func (t Trivy) Scan(ctx context.Context, target Target, progress func(string)) (
 
 type scanEnv struct {
 	env      []string
-	progress func(string)
+	progress io.Writer
 }
 
 func (t Trivy) run(ctx context.Context, opts *scanEnv, args ...string) ([]byte, string, error) {
@@ -218,7 +224,7 @@ func (t Trivy) run(ctx context.Context, opts *scanEnv, args ...string) ([]byte, 
 	if opts != nil {
 		cmd.Env = append(cmd.Env, opts.env...)
 		if opts.progress != nil {
-			errOut = io.MultiWriter(&stderr, &lineWriter{fn: opts.progress})
+			errOut = io.MultiWriter(&stderr, opts.progress)
 		}
 	}
 	cmd.Stderr = errOut
@@ -290,30 +296,6 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 }
 
 func (t *tailBuffer) String() string { return string(t.b) }
-
-// lineWriter calls fn for each complete line.
-type lineWriter struct {
-	fn  func(string)
-	buf []byte
-}
-
-func (w *lineWriter) Write(p []byte) (int, error) {
-	w.buf = append(w.buf, p...)
-	for {
-		i := bytes.IndexAny(w.buf, "\r\n")
-		if i < 0 {
-			break
-		}
-		if line := strings.TrimSpace(string(w.buf[:i])); line != "" {
-			w.fn(line)
-		}
-		w.buf = w.buf[i+1:]
-	}
-	if len(w.buf) > 4096 {
-		w.buf = w.buf[len(w.buf)-4096:]
-	}
-	return len(p), nil
-}
 
 // trivyReport is the part of trivy's JSON this package reads.
 type trivyReport struct {

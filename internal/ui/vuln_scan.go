@@ -38,14 +38,20 @@ type vulnJob struct {
 	targets []vulnscan.Target
 }
 
-type vulnProgress struct{ line atomic.Value }
+// vulnProgress is shared with the running scan, which updates it from its
+// own goroutine; the status pulse redraws it.
+type vulnProgress struct {
+	state   atomic.Value // vulnscan.Progress
+	started time.Time
+}
 
-func (p *vulnProgress) set(s string) { p.line.Store(s) }
-func (p *vulnProgress) get() string {
+func (p *vulnProgress) set(s vulnscan.Progress) { p.state.Store(s) }
+
+func (p *vulnProgress) get() vulnscan.Progress {
 	if p == nil {
-		return ""
+		return vulnscan.Progress{}
 	}
-	s, _ := p.line.Load().(string)
+	s, _ := p.state.Load().(vulnscan.Progress)
 	return s
 }
 
@@ -332,11 +338,9 @@ func (m *Model) startNextVulnScan() tea.Cmd {
 	m.vulns.running = &job
 	ctx, cancel := context.WithTimeout(context.Background(), vulnScanTimeout)
 	m.vulns.cancel = cancel
-	progress := &vulnProgress{}
+	progress := &vulnProgress{started: time.Now()}
+	progress.set(vulnscan.Progress{Stage: vulnscan.StagePreparing})
 	m.vulns.progress = progress
-	if !m.vulns.info.HasDB() && m.vulns.info.Version != "" {
-		progress.set("downloading the vulnerability database (first scan only)…")
-	}
 	m.status, m.statusErr = "security: scanning "+job.label+m.vulnBatchLabel(), false
 	scanner, cache := m.vulns.scanner, m.vulns.cache
 	return func() tea.Msg {

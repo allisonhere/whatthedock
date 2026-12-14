@@ -613,9 +613,15 @@ Scanning uses [Trivy](https://trivy.dev), a free open-source scanner you
 install yourself (`brew install trivy`, `pacman -S trivy`, or
 [the other ways](https://trivy.dev/latest/getting-started/installation/)). If
 it isn't installed, `V` says how to get it. Trivy downloads its vulnerability
-database the first time (about 80 MB) and keeps it up to date; scans then take
+database the first time (about 150 MB) and keeps it up to date; scans then take
 a second or two. Everything runs on this machine. Images are read straight
 from Docker or Podman, and nothing is uploaded.
+
+While a scan runs, the panel shows its steps: downloading the database (with a
+progress bar and megabytes), reading the image's layers, and checking its
+packages. The current step spins, and the panel shows how long it has taken
+and which image of the queue it's on. A rescan shows the same in one line
+above the findings, and the Inspector shows the step too.
 
 - **Results are kept by image.** Containers sharing an image are scanned once,
   and a report is reused until Trivy's database changes. The Inspector shows

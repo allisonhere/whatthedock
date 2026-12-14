@@ -66,7 +66,7 @@ func (s *policyScanner) Info(context.Context) (vulnscan.Info, error) {
 	return vulnscan.Info{Version: "1", DBUpdated: s.db}, nil
 }
 
-func (s *policyScanner) Scan(_ context.Context, t vulnscan.Target, _ func(string)) (vulnscan.Report, error) {
+func (s *policyScanner) Scan(_ context.Context, t vulnscan.Target, _ func(vulnscan.Progress)) (vulnscan.Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refs = append(s.refs, t.Ref)

@@ -4,21 +4,35 @@ import (
 	"context"
 	"hash/fnv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/allisonhere/whatthedock/internal/vulnscan"
 )
 
 // VulnScanner returns a scanner with made-up reports, so demo mode shows the
-// Vulnerabilities panel without Trivy. IDs are DEMO-…, never real CVEs.
-func (p *Provider) VulnScanner() vulnscan.Scanner { return demoScanner{} }
+// Vulnerabilities panel without Trivy. IDs are DEMO-…, never real CVEs. It
+// plays out a real scan's stages, with a database download on the first.
+func (p *Provider) VulnScanner() vulnscan.Scanner {
+	p.vulnOnce.Do(func() { p.vulns = &demoScanner{} })
+	return p.vulns
+}
 
-type demoScanner struct{}
+type demoScanner struct {
+	downloaded atomic.Bool
+}
+
+// demoDBBytes is the size of the simulated database download.
+const demoDBBytes = 148 << 20
 
 var demoDB = time.Date(2026, 12, 14, 7, 10, 0, 0, time.UTC)
 
-func (demoScanner) Info(context.Context) (vulnscan.Info, error) {
-	return vulnscan.Info{Version: "demo", DBUpdated: demoDB}, nil
+func (s *demoScanner) Info(context.Context) (vulnscan.Info, error) {
+	info := vulnscan.Info{Version: "demo"}
+	if s.downloaded.Load() {
+		info.DBUpdated = demoDB
+	}
+	return info, nil
 }
 
 type demoPackage struct {
@@ -40,14 +54,37 @@ var demoPackages = []demoPackage{
 	{"github.com/golang-jwt/jwt/v4", "v4.5.0", "v4.5.2", "Excessive memory use parsing headers", vulnscan.SeverityMedium},
 }
 
-func (demoScanner) Scan(ctx context.Context, t vulnscan.Target, progress func(string)) (vulnscan.Report, error) {
-	if progress != nil {
-		progress("analyzing layers…")
+func (s *demoScanner) Scan(ctx context.Context, t vulnscan.Target, progress func(vulnscan.Progress)) (vulnscan.Report, error) {
+	state := vulnscan.Progress{Stage: vulnscan.StagePreparing, Source: t.Source, Ref: t.Ref}
+	report := func() {
+		if progress != nil {
+			progress(state)
+		}
 	}
-	select {
-	case <-ctx.Done():
-		return vulnscan.Report{}, ctx.Err()
-	case <-time.After(700 * time.Millisecond):
+	wait := func(d time.Duration) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d):
+			return nil
+		}
+	}
+	report()
+	if s.downloaded.CompareAndSwap(false, true) {
+		state.Stage, state.Label, state.Downloaded, state.Total = vulnscan.StageDatabase, "the vulnerability database", true, demoDBBytes
+		for i := 1; i <= 12; i++ {
+			state.Done = demoDBBytes * int64(i) / 12
+			report()
+			if err := wait(110 * time.Millisecond); err != nil {
+				s.downloaded.Store(false)
+				return vulnscan.Report{}, err
+			}
+		}
+	}
+	state.Stage = vulnscan.StageLayers
+	report()
+	if err := wait(500 * time.Millisecond); err != nil {
+		return vulnscan.Report{}, err
 	}
 	h := fnv.New32a()
 	h.Write([]byte(t.Image))
@@ -56,10 +93,15 @@ func (demoScanner) Scan(ctx context.Context, t vulnscan.Target, progress func(st
 	if strings.Contains(t.Image, "jellyfin") || strings.Contains(t.Image, "homeassistant") {
 		os = "debian 12.8"
 	}
-	report := vulnscan.Report{ImageID: t.ImageID, Image: t.Image, OS: os, Scanner: "demo scanner", DBUpdated: demoDB, ScannedAt: time.Now().UTC(), Source: string(vulnscan.SourceDaemon)}
+	state.Stage, state.OS, state.Packages = vulnscan.StageDetecting, os, 40+int(seed%90)
+	report()
+	if err := wait(250 * time.Millisecond); err != nil {
+		return vulnscan.Report{}, err
+	}
+	result := vulnscan.Report{ImageID: t.ImageID, Image: t.Image, OS: os, Scanner: "demo scanner", DBUpdated: demoDB, ScannedAt: time.Now().UTC(), Source: string(vulnscan.SourceDaemon)}
 	// nginx:alpine is the clean one, to show the empty state.
 	if strings.HasPrefix(t.Image, "nginx:") {
-		return report, nil
+		return result, nil
 	}
 	for i, pkg := range demoPackages {
 		if (seed>>uint(i%31))&1 == 0 && pkg.severity != vulnscan.SeverityCritical || pkg.severity == vulnscan.SeverityCritical && seed%3 != 0 {
@@ -73,13 +115,13 @@ func (demoScanner) Scan(ctx context.Context, t vulnscan.Target, progress func(st
 		if pkg.fixed == "" {
 			status = "affected"
 		}
-		report.Findings = append(report.Findings, vulnscan.Finding{
+		result.Findings = append(result.Findings, vulnscan.Finding{
 			ID: "DEMO-2026-" + string(rune('A'+i)) + "0" + string(rune('0'+i%10)), Severity: pkg.severity, Package: pkg.name,
 			Installed: pkg.installed, Fixed: pkg.fixed, Status: status, Title: pkg.name + ": " + pkg.title,
 			Description: "Demo data. A real scan with Trivy shows the advisory text here.",
 			Target:      target, Kind: kind,
 		})
 	}
-	vulnscan.SortFindings(report.Findings)
-	return report, nil
+	vulnscan.SortFindings(result.Findings)
+	return result, nil
 }

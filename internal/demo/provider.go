@@ -16,6 +16,10 @@ import (
 )
 
 type Provider struct {
+	// vulns is the demo vulnerability scanner (vulns.go).
+	vulnOnce sync.Once
+	vulns    *demoScanner
+
 	retainedImages   map[string]digest.Digest
 	downloadedImages map[digest.Digest]bool
 	mu               sync.Mutex

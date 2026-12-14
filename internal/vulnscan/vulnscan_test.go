@@ -194,7 +194,7 @@ type fakeScanner struct {
 }
 
 func (f *fakeScanner) Info(context.Context) (Info, error) { return Info{Version: "0.0"}, nil }
-func (f *fakeScanner) Scan(_ context.Context, t Target, _ func(string)) (Report, error) {
+func (f *fakeScanner) Scan(_ context.Context, t Target, _ func(Progress)) (Report, error) {
 	f.tried = append(f.tried, t.Ref)
 	if err := f.fail[t.Ref]; err != nil {
 		return Report{}, err
@@ -247,11 +247,12 @@ func fakeTrivy(t *testing.T, report string) (Trivy, string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script")
 	}
+	stderrFixture, _ := filepath.Abs(filepath.Join("testdata", "trivy-stderr-db-download.txt"))
 	dir := t.TempDir()
 	log := filepath.Join(dir, "log")
 	script := "#!/bin/sh\nif [ \"$1\" = version ]; then echo '{\"Version\":\"9.9\",\"VulnerabilityDB\":{\"UpdatedAt\":\"2026-12-14T07:10:27Z\"}}'; exit 0; fi\n" +
 		"printf '%s\\n' \"$@\" > " + log + "\necho \"DOCKER_HOST=$DOCKER_HOST USER=$TRIVY_USERNAME SKIP=$TRIVY_SKIP_VERSION_CHECK\" >> " + log + "\n" +
-		"echo 'downloading DB 10%' >&2\ncat " + report + "\n"
+		"cat " + stderrFixture + " >&2\ncat " + report + "\n"
 	path := filepath.Join(dir, "trivy")
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -262,21 +263,21 @@ func fakeTrivy(t *testing.T, report string) (Trivy, string) {
 func TestTrivyCommandLine(t *testing.T) {
 	report, _ := filepath.Abs(filepath.Join("testdata", "trivy-alpine.json"))
 	tr, log := fakeTrivy(t, report)
-	var lines []string
-	r, err := tr.Scan(context.Background(), Target{Ref: "sha256:abc", Source: SourceDaemon, DockerHost: "unix:///x.sock", Image: "nginx:alpine", ImageID: "sha256:abc"}, func(s string) { lines = append(lines, s) })
+	var updates []Progress
+	r, err := tr.Scan(context.Background(), Target{Ref: "sha256:abc", Source: SourceDaemon, DockerHost: "unix:///x.sock", Image: "nginx:alpine", ImageID: "sha256:abc"}, func(p Progress) { updates = append(updates, p) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(log)
-	want := "image\n--format\njson\n--scanners\nvuln\n--no-progress\n--image-src\ndocker\n--\nsha256:abc\nDOCKER_HOST=unix:///x.sock USER= SKIP=true\n"
+	want := "image\n--format\njson\n--scanners\nvuln\n--image-src\ndocker\n--\nsha256:abc\nDOCKER_HOST=unix:///x.sock USER= SKIP=true\n"
 	if string(got) != want {
 		t.Fatalf("args:\n%s\nwant:\n%s", got, want)
 	}
 	if r.ImageID != "sha256:abc" || r.Image != "nginx:alpine" || r.Scanner != "trivy 9.9" || r.DBUpdated.IsZero() || r.Source != "daemon" {
 		t.Fatalf("report %+v", r)
 	}
-	if len(lines) != 1 || lines[0] != "downloading DB 10%" {
-		t.Fatalf("progress %q", lines)
+	if len(updates) < 2 || updates[0].Stage != StagePreparing || updates[0].Ref != "sha256:abc" || updates[len(updates)-1].Stage != StageDetecting {
+		t.Fatalf("progress %+v", updates)
 	}
 	if _, err := tr.Scan(context.Background(), Target{Ref: "nginx@sha256:1", Source: SourceRegistry, Username: "me", Password: "pw"}, nil); err != nil {
 		t.Fatal(err)

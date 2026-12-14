@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/allisonhere/tideui"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
@@ -30,7 +31,7 @@ func (s *stubScanner) Info(context.Context) (vulnscan.Info, error) {
 	return vulnscan.Info{Version: "1.0"}, nil
 }
 
-func (s *stubScanner) Scan(_ context.Context, t vulnscan.Target, _ func(string)) (vulnscan.Report, error) {
+func (s *stubScanner) Scan(_ context.Context, t vulnscan.Target, _ func(vulnscan.Progress)) (vulnscan.Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.targets = append(s.targets, t)
@@ -404,5 +405,54 @@ func TestStaleVulnDoneDoesNotClearTheCurrentScan(t *testing.T) {
 	}
 	if model.vulns.running == nil || model.vulns.running.seq != 2 {
 		t.Fatalf("a stale done message cleared the running scan: %+v", model.vulns.running)
+	}
+}
+
+func TestVulnProgressViewKeepsItsHeightAndShowsEachStage(t *testing.T) {
+	model := vulnTestModel(t, &stubScanner{})
+	model.vulns.running = &vulnJob{key: "sha256:abc123", label: "radarr:latest"}
+	model.vulns.progress = &vulnProgress{started: time.Now().Add(-75 * time.Second)}
+	renderer := tideui.NewRenderer(model.theme, tideui.StyleOptions{})
+	stages := []struct {
+		p    vulnscan.Progress
+		want []string
+	}{
+		{vulnscan.Progress{Stage: vulnscan.StagePreparing, Source: vulnscan.SourceDaemon}, []string{"Start the scanner", "Download the vulnerability database", "1:15", "downloaded once"}},
+		{vulnscan.Progress{Stage: vulnscan.StageDatabase, Label: "the vulnerability database", Downloaded: true, Done: 37 << 20, Total: 148 << 20}, []string{"✓ Start the scanner", "37.0 of 148.0 MB · 25%", "█", "○ Read the image's layers"}},
+		{vulnscan.Progress{Stage: vulnscan.StageLayers, Downloaded: true, Source: vulnscan.SourceRegistry, Ref: "ghcr.io/a/b@sha256:1"}, []string{"✓ Download the vulnerability database", "from the registry: ghcr.io/a/b@sha256:1", "layers from the registry", "░"}},
+		{vulnscan.Progress{Stage: vulnscan.StageDetecting, OS: "alpine 3.24.4", Packages: 72}, []string{"Check 72 alpine packages for known vulnerabilities", "Found alpine 3.24.4."}},
+	}
+	height := -1
+	for _, s := range stages {
+		model.vulns.progress.set(s.p)
+		rows := model.vulnProgressBlock(renderer, 100)
+		if height >= 0 && len(rows) != height {
+			t.Fatalf("stage %v: %d rows, earlier %d", s.p.Stage, len(rows), height)
+		}
+		height = len(rows)
+		text := ansi.Strip(strings.Join(rows, "\n"))
+		for _, want := range s.want {
+			if !strings.Contains(text, want) {
+				t.Fatalf("stage %v missing %q:\n%s", s.p.Stage, want, text)
+			}
+		}
+	}
+	// The one-line form fits and keeps the percentage.
+	model.vulns.progress.set(stages[1].p)
+	line := ansi.Strip(model.vulnProgressLine(renderer, 100))
+	if !strings.Contains(line, "downloading the database") || !strings.Contains(line, "25%") || ansi.StringWidth(line) > 100 {
+		t.Fatalf("line %q (%d wide)", line, ansi.StringWidth(line))
+	}
+	if got := model.vulnInspectorProgress(); got != "scanning · database 25%" {
+		t.Fatalf("inspector %q", got)
+	}
+	// A finished download trivy is still unpacking isn't shown as stuck at 100%.
+	model.vulns.progress.set(vulnscan.Progress{Stage: vulnscan.StageDatabase, Label: "the vulnerability database", Downloaded: true, Done: 148 << 20, Total: 148 << 20})
+	text := ansi.Strip(strings.Join(model.vulnProgressBlock(renderer, 100), "\n"))
+	if !strings.Contains(text, "148.0 MB downloaded · unpacking") || strings.Contains(text, "100%") {
+		t.Fatalf("unpacking:\n%s", text)
+	}
+	if line := ansi.Strip(model.vulnProgressLine(renderer, 100)); !strings.Contains(line, "unpacking the database") || strings.Contains(line, "100%") {
+		t.Fatalf("unpacking line %q", line)
 	}
 }

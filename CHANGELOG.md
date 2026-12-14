@@ -15,7 +15,10 @@ only re-cut a build are folded into the nearest entry.
   shows the counts, the tree marks images with critical or high findings, and
   the Dashboard's Fleet card counts them. Scanning runs on this machine; on SSH
   systems the image is read from its registry by digest, falling back to the
-  tunnel.
+  tunnel. While a scan runs, the panel lists its steps (database download,
+  reading the image's layers, checking packages) with the current one
+  spinning, a progress bar with megabytes for the database download, the
+  elapsed time and the queue position; a rescan shows the same in one line.
 - Vulnerability overview (`Ctrl+K`): every image on the system with its
   counts, worst first; `a` scans them all in the background, one at a time.
 - Image Updates: `V` scans the exact digest an available update would deploy

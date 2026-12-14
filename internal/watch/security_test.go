@@ -23,7 +23,7 @@ func (s *fakeScanner) Info(context.Context) (vulnscan.Info, error) {
 	return vulnscan.Info{Version: "1", DBUpdated: time.Now().Add(-time.Hour)}, nil
 }
 
-func (s *fakeScanner) Scan(_ context.Context, t vulnscan.Target, _ func(string)) (vulnscan.Report, error) {
+func (s *fakeScanner) Scan(_ context.Context, t vulnscan.Target, _ func(vulnscan.Progress)) (vulnscan.Report, error) {
 	s.scans++
 	return vulnscan.Report{ImageID: t.ImageID, Image: t.Image, ScannedAt: time.Now(), DBUpdated: time.Now().Add(-time.Hour), Findings: s.findings[t.ImageID]}, nil
 }

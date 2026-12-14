@@ -1,0 +1,6 @@
+2026-12-14T08:54:13-06:00	INFO	[vuln] Vulnerability scanning is enabled
+2026-12-14T08:54:17-06:00	INFO	Detected OS	family="debian" version="13.8"
+2026-12-14T08:54:17-06:00	INFO	[debian] Detecting vulnerabilities...	os_version="13" pkg_num=145
+2026-12-14T08:54:17-06:00	INFO	Number of language-specific files	num=1
+2026-12-14T08:54:17-06:00	INFO	[gobinary] Detecting vulnerabilities...
+2026-12-14T08:54:17-06:00	WARN	Using severities from other vendors for some vulnerabilities. Read https://trivy.dev/docs/v0.77/guide/scanner/vulnerability#severity-selection for details.
