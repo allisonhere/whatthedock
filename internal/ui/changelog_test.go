@@ -110,8 +110,17 @@ func TestSettingsViewChangelogOpensAndEscReturnsToSettings(t *testing.T) {
 		t.Fatalf("overlay = %v after selecting View changelog, want overlayChangelog", model.overlay)
 	}
 	view := ansi.Strip(model.View())
-	if !strings.Contains(view, "whatthedock · changelog") || !strings.Contains(view, "Unreleased") {
-		t.Fatalf("changelog view missing its title or the Unreleased heading:\n%s", view)
+	// The newest release heading, whatever it is ("Unreleased" between
+	// releases, the version right after one).
+	first := ""
+	for _, line := range changelogLayout(whatthedock.Changelog, 80) {
+		if line.kind == changelogRelease {
+			first = line.text
+			break
+		}
+	}
+	if first == "" || !strings.Contains(view, "whatthedock · changelog") || !strings.Contains(view, first) {
+		t.Fatalf("changelog view missing its title or the newest heading %q:\n%s", first, view)
 	}
 
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEsc})

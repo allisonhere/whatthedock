@@ -3,7 +3,7 @@
 Notable changes to WhatTheDock. Versions follow the git tags; patch releases that
 only re-cut a build are folded into the nearest entry.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-14
 
 ### Added
 - File browser: `F` on a container opens two panes, this machine and the
@@ -73,6 +73,38 @@ only re-cut a build are folded into the nearest entry.
   The image curator protects images retained for rollback. On the Dashboard,
   `u` opens Image Updates. Demo mode illustrates updates and recovery.
   See the [Docker image updates guide](docs/image-updates.md).
+
+### Changed
+- In the Systems overlay the selected system is highlighted across both of
+  its rows (name and status), with the rail running down both and all text
+  white in every theme.
+- `Enter` on the system you're already connected to closes the Systems
+  overlay instead of leaving it open. Switching to another system closes it
+  once connected; a failed switch keeps it open with the error.
+
+### Fixed
+- Image updates on Podman could fail with "workload changed after review".
+  Podman generates a new daemon ID every time its socket-activated service
+  restarts, and it restarts when idle, even mid-update. Podman systems are
+  now identified by host name and storage root.
+- A hand-edited Compose catalog `index.json` with an ID like `../..` could
+  make Delete remove directories outside the catalog, including
+  `settings.json`. Catalog IDs that the app didn't generate are now refused.
+- Git import followed a repository's symlinked `compose.yml` to any local
+  file, and Git sync trusted the stored file path, which allowed `../`. Both
+  now read only regular files inside the clone.
+- The `podman` host shorthand picked a stopped socket's leftover file over a
+  live socket. It now picks the first socket that accepts a connection.
+- One network that couldn't be inspected emptied the whole Networks curator.
+  It is now skipped.
+- Paste placeholders for missing bind mounts could be created outside their
+  folder when a mount destination was `/..`.
+
+## [0.1.40] - 2026-11-28
+
+Covers 0.1.30 through 0.1.40.
+
+### Added
 - WhatTheDock has an app icon. The release installer adds it and a launcher
   entry under `~/.local/share` on Linux (a `WhatTheDock.desktop` you already
   have is left alone), and `whatthedock install-desktop` does the same after
@@ -144,30 +176,13 @@ only re-cut a build are folded into the nearest entry.
   in capitals, rows marked by a left rail instead of a highlight bar, `●`/`○`
   toggles, `‹›` on values you cycle, and a one-line description under every
   setting.
-- In the Systems overlay the selected system is highlighted across both of
-  its rows (name and status), with the rail running down both and all text
-  white in every theme.
-- `Enter` on the system you're already connected to closes the Systems
-  overlay instead of leaving it open. Switching to another system closes it
-  once connected; a failed switch keeps it open with the error.
+- Settings is now a split panel: a section list on the left and the selected
+  section's rows on the right. `Esc` leaves the rows first, then closes.
+- Graph style `wave` is now a smoothed trend whose older samples fade, in the
+  Dashboard and the Stats pane. Its old glyph list was not monotonic, so a bigger
+  value could draw shorter than a smaller one.
 
 ### Fixed
-- Image updates on Podman could fail with "workload changed after review".
-  Podman generates a new daemon ID every time its socket-activated service
-  restarts, and it restarts when idle, even mid-update. Podman systems are
-  now identified by host name and storage root.
-- A hand-edited Compose catalog `index.json` with an ID like `../..` could
-  make Delete remove directories outside the catalog, including
-  `settings.json`. Catalog IDs that the app didn't generate are now refused.
-- Git import followed a repository's symlinked `compose.yml` to any local
-  file, and Git sync trusted the stored file path, which allowed `../`. Both
-  now read only regular files inside the clone.
-- The `podman` host shorthand picked a stopped socket's leftover file over a
-  live socket. It now picks the first socket that accepts a connection.
-- One network that couldn't be inspected emptied the whole Networks curator.
-  It is now skipped.
-- Paste placeholders for missing bind mounts could be created outside their
-  folder when a mount destination was `/..`.
 - An empty argument in a container's command was dropped when the command was
   shown or edited as text (`a "" b` became `a b`); it is quoted now so it
   round-trips.
@@ -257,13 +272,6 @@ only re-cut a build are folded into the nearest entry.
 - An SSH tunnel whose remote end refuses the Docker socket (the remote user isn't
   in the `docker` group) showed only `connection reset by peer`; the status line
   now says the remote socket refused the connection and what to check.
-
-### Changed
-- Settings is now a split panel: a section list on the left and the selected
-  section's rows on the right. `Esc` leaves the rows first, then closes.
-- Graph style `wave` is now a smoothed trend whose older samples fade, in the
-  Dashboard and the Stats pane. Its old glyph list was not monotonic, so a bigger
-  value could draw shorter than a smaller one.
 
 ## [0.1.29] - 2026-10-18
 
