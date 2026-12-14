@@ -82,6 +82,7 @@ func (d *detector) Observe(e domain.ContainerEvent) (alerts []Alert, verifyDie b
 		recent = append(recent, now)
 		d.dies[e.ID] = recent
 		if len(recent) >= loopThreshold {
+			delete(d.oom, e.ID)
 			if alert, ok := d.alert("loop", e, name(e)+" is restart-looping",
 				fmt.Sprintf("%d crashes in the last %s on %s", len(recent), loopWindow, d.system), notify.High); ok {
 				return []Alert{alert}, false
@@ -100,6 +101,8 @@ func (d *detector) Observe(e domain.ContainerEvent) (alerts []Alert, verifyDie b
 // DieVerified finishes a deferred die check with the container's current
 // state (or the inspect error, e.g. it was removed).
 func (d *detector) DieVerified(e domain.ContainerEvent, ctr domain.Container, inspectErr error) []Alert {
+	oom := d.oom[e.ID]
+	delete(d.oom, e.ID)
 	if inspectErr != nil || ctr.IsRunning() {
 		return nil
 	}
@@ -107,9 +110,8 @@ func (d *detector) DieVerified(e domain.ContainerEvent, ctr domain.Container, in
 	if e.ExitCode != "" {
 		body = "exit code " + e.ExitCode + " " + body
 	}
-	if d.oom[e.ID] {
+	if oom {
 		body = "killed: out of memory. " + body
-		delete(d.oom, e.ID)
 	}
 	if alert, ok := d.alert("die", e, name(e)+" stopped unexpectedly", body, notify.High); ok {
 		return []Alert{alert}

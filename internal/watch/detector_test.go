@@ -131,3 +131,20 @@ func TestUnhealthyAlertsWithCooldown(t *testing.T) {
 		t.Fatal("healthy is not a problem")
 	}
 }
+
+func TestOOMFlagDoesNotSurviveARestart(t *testing.T) {
+	d, _ := newTestDetector()
+	d.Observe(ev("oom"))
+	if _, verify := d.Observe(die("137")); !verify {
+		t.Fatal("an OOM die should be verified")
+	}
+	// The restart policy brought it back, so DieVerified returns early.
+	if got := d.DieVerified(die("137"), domain.Container{State: domain.StateRunning}, nil); len(got) != 0 {
+		t.Fatalf("recovered container alerted: %v", got)
+	}
+	// Later, a Podman stop sends only a die with a stop-signal code.
+	alerts, verify := d.Observe(die("143"))
+	if len(alerts) != 0 || verify {
+		t.Fatalf("stop-like die after an earlier OOM: alerts=%v verify=%v, want none", alerts, verify)
+	}
+}
