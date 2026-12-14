@@ -134,7 +134,8 @@ func (m Model) handleFilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.filesNavigate(pane.fs.Join(pane.dir, entry.Name), "")
 		}
 		if key == "enter" {
-			return m, m.filesPreviewCmd(s.active, entry)
+			cmd := m.filesPreviewCmd(s.active, entry)
+			return m, cmd
 		}
 	case "backspace", "h":
 		if parent := pane.fs.Parent(pane.dir); parent != pane.dir {
@@ -209,7 +210,8 @@ func (m Model) handleFilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s.deleting = items
 	case "v":
 		if entry, ok := s.cursorEntry(s.active); ok && entry.Kind == files.KindFile {
-			return m, m.filesPreviewCmd(s.active, entry)
+			cmd := m.filesPreviewCmd(s.active, entry)
+			return m, cmd
 		}
 	case "e":
 		if entry, ok := s.cursorEntry(s.active); ok && entry.Kind == files.KindFile {
@@ -365,7 +367,7 @@ func (m Model) applyFilesMsg(msg tea.Msg) (Model, tea.Cmd, bool) {
 		m, cmd := m.applyFilesOpDone(msg)
 		return m, cmd, true
 	case filesPreviewMsg:
-		if msg.epoch != m.filesUI.epoch {
+		if msg.epoch != m.filesUI.epoch || msg.id != m.filesUI.previewID {
 			return m, nil, true
 		}
 		if msg.err != nil {

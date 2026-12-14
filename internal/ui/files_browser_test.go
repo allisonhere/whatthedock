@@ -147,6 +147,23 @@ func TestFilesBrowserIgnoresASupersededListing(t *testing.T) {
 	}
 }
 
+func TestFilesBrowserIgnoresASupersededPreview(t *testing.T) {
+	model, _, _ := filesModel(t)
+	model.filesUI.active = filesRight
+	xml, env := files.Entry{Name: "config.xml"}, files.Entry{Name: ".env"}
+	first := model.filesPreviewCmd(filesRight, xml)
+	second := model.filesPreviewCmd(filesRight, env)
+	// The file asked for last answers first...
+	updated, _ := model.Update(second())
+	model = updated.(Model)
+	// ...and the earlier, slower one must not replace it.
+	updated, _ = model.Update(first())
+	model = updated.(Model)
+	if model.filesUI.preview == nil || model.filesUI.preview.title != ".env" {
+		t.Fatalf("preview = %+v after a superseded answer, want .env", model.filesUI.preview)
+	}
+}
+
 func TestFilesBrowserNavigatesInAndOut(t *testing.T) {
 	model, _, _ := filesModel(t)
 	model = filesCursorTo(t, model, filesRight, "logs")

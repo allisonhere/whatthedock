@@ -175,8 +175,11 @@ type filesEdit struct {
 }
 
 type filesState struct {
-	epoch      uint64
-	nextList   uint64
+	epoch    uint64
+	nextList uint64
+	// previewID is the newest preview request; an older one's answer is
+	// dropped, so a slow file can't replace the one asked for last.
+	previewID  uint64
 	container  domain.Container
 	panes      [2]filesPane
 	active     int
@@ -242,6 +245,7 @@ type filesOpDoneMsg struct {
 
 type filesPreviewMsg struct {
 	epoch uint64
+	id    uint64
 	title string
 	data  []byte
 	err   error
@@ -936,13 +940,14 @@ func (m Model) filesPaste() (Model, tea.Cmd) {
 
 // --- View and edit -----------------------------------------------------------
 
-func (m Model) filesPreviewCmd(pane int, entry files.Entry) tea.Cmd {
+func (m *Model) filesPreviewCmd(pane int, entry files.Entry) tea.Cmd {
 	p := m.filesUI.panes[pane]
-	f, path, epoch := p.fs, p.fs.Join(p.dir, entry.Name), m.filesUI.epoch
+	m.filesUI.previewID++
+	f, path, epoch, id := p.fs, p.fs.Join(p.dir, entry.Name), m.filesUI.epoch, m.filesUI.previewID
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), filesListTimeout)
 		defer cancel()
 		data, err := f.ReadFile(ctx, path, filesPreviewMax)
-		return filesPreviewMsg{epoch: epoch, title: entry.Name, data: data, err: err}
+		return filesPreviewMsg{epoch: epoch, id: id, title: entry.Name, data: data, err: err}
 	}
 }
