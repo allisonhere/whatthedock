@@ -2,6 +2,8 @@ package watch
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -180,5 +182,35 @@ func TestSessionAlertsUnexpectedDieAndRespectsMute(t *testing.T) {
 func TestHeadlessSkipsPasswordPromptSystems(t *testing.T) {
 	if Headless(config.System{Kind: "ssh", SSHAuth: "password"}) || !Headless(config.System{Kind: "ssh", SSHAuth: "keychain"}) || !Headless(config.System{Kind: "local"}) {
 		t.Fatal("Headless classification wrong")
+	}
+}
+
+func TestStateSaveConcurrentWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "watch-state.json")
+	s, _ := loadState(path)
+	for i := 0; i < 64; i++ {
+		s.markNotified(fmt.Sprintf("key-%d", i), "v")
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				if err := s.save(path); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent save: %v", err)
+	}
+	if _, err := loadState(path); err != nil {
+		t.Fatalf("state file unreadable after concurrent saves: %v", err)
 	}
 }
