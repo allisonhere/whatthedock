@@ -6,6 +6,20 @@ only re-cut a build are folded into the nearest entry.
 ## [Unreleased]
 
 ### Added
+- File browser: `F` on a container opens two panes, this machine and the
+  container, keyed like TideFTP. Copy or move between them (`c`/`m`) or within
+  a side with a clipboard (`y`/`x`/`p`); rename (`F2`), new folder/file
+  (`n`/`N`), delete, filter, sort and hidden files. `v` views a text file and
+  `e` edits it in `$EDITOR`, writing it back with its owner and permissions
+  kept, and asking first if it changed meanwhile. Name conflicts offer
+  replace, keep both or skip. Works on running and stopped containers; one
+  with no `rm`/`mv` (or a stopped one) is browse-and-copy only.
+- File permissions in the browser: rows show permissions and owner; `P` and
+  `O` change them (optionally for everything inside a folder). Uploaded files
+  are owned by the destination folder's owner by default (Settings → Files →
+  Upload owner: folder owner, container user or root). A permission error in a
+  container offers to retry as root, resuming a multi-item copy or move where
+  it stopped.
 - Stack actions: on a stack row, `s`, `Alt+r` and `Alt+p` start/stop, restart
   or pause every container in the stack, and `u` pulls and recreates the whole
   stack (`docker compose pull`, then `up -d`). Previously these keys on a stack

@@ -116,6 +116,8 @@ func settingsHint(row settingsRow) string {
 		return "open the dashboard instead of the container view on launch"
 	case "Modal shadow":
 		return "draw a drop shadow behind overlays"
+	case "Upload owner":
+		return "who owns files copied into a container: the folder's owner, the container's user, or root"
 	case "Vim mode":
 		return "Vim motions in the create and edit forms"
 	case "AI provider":

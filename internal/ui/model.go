@@ -31,6 +31,7 @@ import (
 	"github.com/allisonhere/whatthedock/internal/clipboard"
 	"github.com/allisonhere/whatthedock/internal/config"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/files"
 	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/allisonhere/whatthedock/internal/registry"
 	"github.com/allisonhere/whatthedock/internal/systems"
@@ -93,6 +94,7 @@ const (
 	overlayActivity
 	overlayTemplates
 	overlayImageUpdates
+	overlayFiles
 )
 
 type createCatalogMode int
@@ -230,6 +232,7 @@ type appSettings struct {
 	ShowDeltas       bool
 	CreateVim        bool
 	ModalShadow      bool
+	UploadOwner      files.UploadOwner
 	StatsRefresh     time.Duration
 	DefaultActivity  activityMode
 	StartInDashboard bool
@@ -386,6 +389,8 @@ type Model struct {
 	// Start/stop, restart, pause and kill act on all of them when any are
 	// marked (see bulk_actions.go). Cleared on Esc and on system switch.
 	marked map[domain.ResourceID]bool
+	// filesUI is the file browser's state while overlayFiles is open.
+	filesUI filesState
 	// replicateProject is the stack the Replicate confirm is for when it was
 	// opened from a stack row; empty for a single container.
 	replicateProject string
@@ -1350,6 +1355,7 @@ func (s *appSettings) applyPersisted(persisted config.Settings) {
 	if persisted.ModalShadow != nil {
 		s.ModalShadow = *persisted.ModalShadow
 	}
+	s.UploadOwner = files.ParseUploadOwner(persisted.UploadOwner)
 	if persisted.StatsRefresh != "" {
 		if interval, err := time.ParseDuration(persisted.StatsRefresh); err == nil && interval > 0 {
 			s.StatsRefresh = interval
@@ -1405,6 +1411,7 @@ func (s appSettings) persisted() config.Settings {
 		ShowDeltas:       &showDeltas,
 		CreateVim:        &createVim,
 		ModalShadow:      &modalShadow,
+		UploadOwner:      s.UploadOwner.String(),
 		StatsRefresh:     formatRefreshInterval(s.StatsRefresh),
 		DefaultActivity:  activityModeName(s.DefaultActivity),
 		StartInDashboard: &startInDashboard,
@@ -1481,6 +1488,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if next, cmd, handled := m.applyFilesMsg(msg); handled {
+		return next, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -2694,6 +2704,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.preparePastePlanCmd()
 	case "m":
 		return m.openEditSelection()
+	case "F":
+		return m.openFilesBrowser()
 	}
 	return m, nil
 }
@@ -2749,6 +2761,8 @@ func (m *Model) applyTreeFilter(query string) tea.Cmd {
 
 func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.overlay {
+	case overlayFiles:
+		return m.handleFilesKey(msg)
 	case overlayImageUpdates:
 		return m.handleImageUpdatesKey(msg)
 	case overlayFilter:
@@ -4508,6 +4522,8 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 		return m.openEditSelection()
 	case actions.ShowDashboard:
 		return m.openDashboardOverlay()
+	case actions.BrowseFiles:
+		return m.openFilesBrowser()
 	case actions.StartStop, actions.Restart, actions.Pause, actions.Kill:
 		return m, m.containerActionCmd(id)
 	case actions.Delete:
@@ -4882,6 +4898,8 @@ func (m Model) settingsRows() []settingsRow {
 		{label: "Default pane", value: activityModeName(settings.DefaultActivity)},
 		{label: "Start in dashboard", value: onOff(settings.StartInDashboard)},
 		{label: "Modal shadow", value: onOff(settings.ModalShadow)},
+		{label: "Files", kind: settingsRowSection},
+		{label: "Upload owner", value: settings.UploadOwner.String()},
 		{label: "Editor", kind: settingsRowSection},
 		{label: "Vim mode", value: onOff(settings.CreateVim)},
 		{label: "AI", kind: settingsRowSection},
@@ -5090,6 +5108,8 @@ func (m *Model) cycleSetting(index, direction int) {
 		m.settingsDraft.StartInDashboard = !m.settingsDraft.StartInDashboard
 	case "Modal shadow":
 		m.settingsDraft.ModalShadow = !m.settingsDraft.ModalShadow
+	case "Upload owner":
+		m.settingsDraft.UploadOwner = files.UploadOwner(modIndex(int(m.settingsDraft.UploadOwner)+direction, 3))
 	case "Vim mode":
 		m.settingsDraft.CreateVim = !m.settingsDraft.CreateVim
 	case "App log":

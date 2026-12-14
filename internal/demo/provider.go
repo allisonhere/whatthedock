@@ -11,6 +11,7 @@ import (
 
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/files"
 	"github.com/opencontainers/go-digest"
 )
 
@@ -24,6 +25,8 @@ type Provider struct {
 	statsTicks       map[string]int
 	networks         []domain.Network
 	volumes          []domain.Volume
+	// containerFS holds each container's in-memory filesystem (files.go).
+	containerFS map[string]*files.MemFS
 }
 
 func NewProvider() *Provider {

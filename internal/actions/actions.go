@@ -41,6 +41,7 @@ const (
 	CurateVolumes          ID = "curate-volumes"
 	CurateCompose          ID = "curate-compose"
 	ExecShell              ID = "exec-shell"
+	BrowseFiles            ID = "browse-files"
 	FocusLogs              ID = "focus-logs"
 	ShowProblems           ID = "show-problems"
 	ShowStats              ID = "show-stats"
@@ -111,6 +112,7 @@ func Catalog(selected *domain.Container) []Command {
 		{ID: CurateVolumes, Name: "Curate Docker volumes", Shortcut: "", Aliases: []string{"volumes", "unused volumes", "prune volumes", "cleanup volumes"}, Enabled: true, Category: "Docker Resources"},
 		{ID: CurateCompose, Name: "Curate Compose files", Shortcut: "", Aliases: []string{"compose files", "compose catalog", "stacks", "unused compose", "deploy compose"}, Enabled: true, Category: "Docker Resources"},
 		{ID: ExecShell, Name: "Open a shell inside the selected container", Shortcut: "e", Aliases: []string{"exec", "shell", "terminal", "ssh into container"}, Enabled: canExec, Category: "Container Info"},
+		{ID: BrowseFiles, Name: "Browse container files (copy to and from this machine)", Shortcut: "F", Aliases: []string{"files", "file browser", "file manager", "docker cp", "upload", "download", "copy files"}, Enabled: hasContainer, Category: "Container Info"},
 		{ID: FocusLogs, Name: "Show logs", Shortcut: "l", Aliases: []string{"tail"}, Enabled: hasContainer, Category: "Container Info"},
 		{ID: ShowDashboard, Name: "Open dashboard", Shortcut: "d", Aliases: []string{"overview", "fleet"}, Enabled: true, Category: "Container Info"},
 		{ID: ShowProblems, Name: "Show problems", Shortcut: "p", Aliases: []string{"issues", "health", "unhealthy", "restarting"}, Enabled: true, Category: "Container Info"},

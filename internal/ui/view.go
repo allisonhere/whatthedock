@@ -36,6 +36,9 @@ func (m Model) View() string {
 	if m.height == 1 {
 		return topbar
 	}
+	if m.overlay == overlayFiles {
+		return topbar + "\n" + m.renderFilesScreen(renderer, m.width, m.height-1)
+	}
 	activityTitle, activityHint := m.activityHeader()
 	inspectorTitle := "Inspector"
 	if selected := m.selectedContainer(); selected != nil {

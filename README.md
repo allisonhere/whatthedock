@@ -178,6 +178,7 @@ That is usually faster than remembering every key.
 | `I` | Ignore or unignore image updates for the selected container, removing its update indicator |
 | `O` | Turn automatic image updates on or off for the selected container (see [Watch](#alerts-and-automatic-updates)) |
 | `e` | Open a shell in the selected running container |
+| `F` | Browse the selected container's files next to this machine's (see [Files](#files)) |
 | `c` | Copy selected details |
 | `o` | Open a selected port, mount, or Compose path |
 | `q` / `Ctrl+C` | Quit |
@@ -508,6 +509,75 @@ Settings live in your platform config directory. On Linux that is usually:
 ~/.config/whatthedock/settings.json
 ```
 
+## Files
+
+`F` on a container (or `Ctrl+K` → *Browse container files*) opens a two-pane
+file browser: **this machine** on the left, the **container** on the right. On
+an SSH system "this machine" is still the computer running WhatTheDock; files
+travel through the same Docker connection.
+
+| Key | What it does |
+|---|---|
+| `Tab` / `←` `→` | Switch panes |
+| `Enter`, `l` / `Backspace`, `h` | Open a folder (Enter on a file views it) / go up |
+| `Space`, `a`, `Esc` | Select, select all, clear the selection |
+| `c` / `m` | Copy / move the selection (or the item under the cursor) to the other pane's folder |
+| `y` / `x` / `p` | Copy / cut, then paste into the current folder, on either side |
+| `F2` | Rename |
+| `P` / `O` | Change permissions (octal, e.g. `644`) / owner (`user:group`). `Tab` in the prompt also applies it to everything inside a folder |
+| `n` / `N` | New folder / new empty file |
+| `Delete` | Delete, after a confirm listing what goes |
+| `v` / `e` | View a text file (up to 1 MB) / edit it in `$VISUAL`, `$EDITOR` or `vi` |
+| `/`, `s`, `S`, `.` | Filter, change sort (name, size, modified), reverse, show hidden files |
+| `~` / `:` | Jump home / type a path |
+| `r` | Reload both panes |
+| `q` / `Esc` | Close |
+
+When a name is already taken at the destination you choose **replace**, **keep
+both** (the copy is named `name copy.ext`) or **skip**; Shift applies the choice
+to every remaining conflict. Replace deletes the existing item first, so a
+folder is replaced rather than merged; on a container that can't delete, the
+copy is written over it instead (files overwritten, folders merged). Long
+transfers show progress in the status bar and `Esc` cancels them.
+
+Editing a container file copies it to a temp file, opens your editor, and writes
+it back only if you changed it. If the file changed in the container while you
+were editing, you're asked before it's overwritten. The written file keeps its
+owner and permissions.
+
+When a pane is wide enough, each row shows its permissions and owner, like
+`ls -l` (`rw-r--r--  abc:abc`). Owners on this machine can't be changed from the
+browser, since that needs root.
+
+**Who owns uploaded files** is a setting (Settings → Files → Upload owner):
+
+- **folder owner** (default): the owner of the folder they land in. This is
+  what most images need: an app running as its own user (linuxserver images'
+  `PUID`, for example) can read and change what you upload into its folders.
+- **container user**: the user the image is configured to run as. Many images
+  are configured as root and switch user later, so this is often root.
+- **root**: root, like `docker cp`.
+
+Permission bits are always kept from the source.
+
+**Permission denied.** Renames, moves, deletes and permission changes run as the
+container's own user. If that user isn't allowed (a root-owned file in a
+container running as user 1000), you're asked whether to run it again as root.
+It is never done without asking; for a multi-item copy or move it resumes at the
+item that failed.
+
+How it reaches inside a container: copying in and out, viewing and editing go
+through Docker's copy API, which works for any container, running or stopped.
+Listing, renaming, moving and deleting run the container's own `find`, `stat`,
+`mv` and `rm`, passed as arguments, never through a shell. A container without
+them (a distroless image) or a stopped container is listed from an archive and
+can't rename, move or delete; the pane footer says why. Text shown in the viewer has
+control characters replaced, so a file can't send escape codes to your
+terminal, and archives unpacked on this machine can't write outside the target
+folder.
+
+In `--demo`, each container has an in-memory filesystem to try this on.
+
 ## Container Clipboard
 
 Yank a container's configuration on one Docker host, switch hosts, paste it
@@ -572,6 +642,7 @@ Settings include:
 - refresh interval
 - default activity pane
 - whether to start in Dashboard
+- who owns files the file browser copies into a container
 - editor mode
 - AI provider/model/API key/base URL
 - app activity log options
