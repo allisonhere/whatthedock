@@ -421,6 +421,8 @@ Press `S` to manage Docker systems.
 You can:
 
 - switch between systems
+- see each system's status (up/down, round trip) and its container, stack
+  and image counts
 - test a connection
 - add a local or SSH system
 - edit a system
@@ -432,11 +434,15 @@ System keys:
 |---|---|
 | `Enter` | Switch to the selected system |
 | `t` | Test the selected system |
+| `r` | Refresh every system's status and counts |
 | `a` | Add a system |
 | `e` | Edit a system |
 | `d` | Delete an inactive system |
 | `Ctrl+S` while editing | Save |
 | `Esc` | Cancel/close |
+
+Every system is checked when the overlay opens. Password-login SSH systems
+aren't checked in the background; press `t` to test them.
 
 Supported system types:
 

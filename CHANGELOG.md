@@ -6,6 +6,9 @@ only re-cut a build are folded into the nearest entry.
 ## [Unreleased]
 
 ### Added
+- The Systems overlay (`S`) shows each system as up or down, with its round
+  trip, engine version, running/stopped/unhealthy container counts, stacks,
+  images and host CPU/RAM. Press `r` to refresh.
 - `whatthedock watch` runs in the background and sends alerts to ntfy, a
   webhook (Gotify, Discord, Slack, Mattermost), or desktop notifications.
   It alerts when a container stops unexpectedly (with its exit code and any

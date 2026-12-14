@@ -186,6 +186,7 @@ var helpSections = []helpSection{
 			{"Maintenance", "Check for update checks for a signed WhatTheDock release"},
 			{"Systems Enter", "switch to selected Docker system"},
 			{"Systems t", "test selected system"},
+			{"Systems r", "refresh status and container counts"},
 			{"Systems a / e", "add or edit a system"},
 			{"Systems d", "delete inactive system"},
 			{"System edit Ctrl+S", "save system"},
