@@ -33,6 +33,7 @@ type vulnScannerProvider interface {
 
 type vulnJob struct {
 	key     string // image ID: the cache key
+	seq     uint64 // identifies this queued run, so stale results are ignored
 	label   string // what the user knows the image as
 	targets []vulnscan.Target
 }
@@ -58,6 +59,7 @@ type vulnState struct {
 	queue    []vulnJob
 	running  *vulnJob
 	cancel   context.CancelFunc
+	runSeq   uint64
 	progress *vulnProgress
 	// batch counts the jobs of the current run for "3/12" progress.
 	batchDone, batchTotal int
@@ -75,6 +77,7 @@ type vulnInfoMsg struct {
 
 type vulnDoneMsg struct {
 	key    string
+	seq    uint64
 	report vulnscan.Report
 	err    error
 }
@@ -324,6 +327,8 @@ func (m *Model) startNextVulnScan() tea.Cmd {
 	}
 	job := m.vulns.queue[0]
 	m.vulns.queue = m.vulns.queue[1:]
+	m.vulns.runSeq++
+	job.seq = m.vulns.runSeq
 	m.vulns.running = &job
 	ctx, cancel := context.WithTimeout(context.Background(), vulnScanTimeout)
 	m.vulns.cancel = cancel
@@ -346,7 +351,7 @@ func (m *Model) startNextVulnScan() tea.Cmd {
 			}
 			_ = cache.Put(report)
 		}
-		return vulnDoneMsg{key: job.key, report: report, err: err}
+		return vulnDoneMsg{key: job.key, seq: job.seq, report: report, err: err}
 	}
 }
 
@@ -358,7 +363,7 @@ func (m Model) vulnBatchLabel() string {
 }
 
 func (m *Model) acceptVulnDone(msg vulnDoneMsg) tea.Cmd {
-	if m.vulns.running == nil || m.vulns.running.key != msg.key {
+	if m.vulns.running == nil || m.vulns.running.key != msg.key || m.vulns.running.seq != msg.seq {
 		return nil
 	}
 	label := m.vulns.running.label

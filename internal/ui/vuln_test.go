@@ -394,3 +394,15 @@ func TestVulnDashboardFleetCardCountsImages(t *testing.T) {
 		t.Fatalf("dashboard missing security count:\n%s", view)
 	}
 }
+
+func TestStaleVulnDoneDoesNotClearTheCurrentScan(t *testing.T) {
+	model := testModel()
+	key := "sha256:" + strings.Repeat("a", 64)
+	model.vulns.running = &vulnJob{key: key, seq: 2}
+	if cmd := model.acceptVulnDone(vulnDoneMsg{key: key, seq: 1, err: context.Canceled}); cmd != nil {
+		t.Fatal("stale done message returned a command")
+	}
+	if model.vulns.running == nil || model.vulns.running.seq != 2 {
+		t.Fatalf("a stale done message cleared the running scan: %+v", model.vulns.running)
+	}
+}
