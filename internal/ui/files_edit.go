@@ -135,8 +135,11 @@ func (m Model) filesEditedCmd(edit *filesEdit) tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), filesListTimeout)
 		defer cancel()
+		// Ask before overwriting whenever the file can't be confirmed
+		// unchanged: a failed read (too large, permission, dropped
+		// connection) must not be treated as "no change".
 		current, err := edit.fs.ReadFile(ctx, edit.path, filesEditMax)
-		if err == nil && !bytes.Equal(current, edit.original) {
+		if err != nil || !bytes.Equal(current, edit.original) {
 			edit.pending = edited
 			return filesEditReadyMsg{epoch: epoch, edit: edit}
 		}
