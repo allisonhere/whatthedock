@@ -7,8 +7,135 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/allisonhere/whatthedock/internal/app"
+	"github.com/allisonhere/whatthedock/internal/config"
 	"github.com/allisonhere/whatthedock/internal/domain"
 )
+
+// drainCmds runs cmd (unpacking tea.BatchMsg) and feeds every resulting
+// message back through Update.
+func drainCmds(t *testing.T, model Model, cmd tea.Cmd) Model {
+	t.Helper()
+	msg := runCmd(t, cmd)
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			if c != nil {
+				model = drainCmds(t, model, c)
+			}
+		}
+		return model
+	}
+	updated, _ := model.Update(msg)
+	return updated.(Model)
+}
+
+func TestSystemsOverlayProbesSystemsOnOpen(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 120, 40
+	model.systems = []config.System{
+		{ID: "local", Name: "local", Kind: "local"},
+		{ID: "jarvis", Name: "Jarvis", Kind: "ssh", SSHHost: "jarvis", SSHUser: "allie", RemoteSocket: "/var/run/docker.sock", LocalSocket: "/tmp/jarvis.sock"},
+		{ID: "cent", Name: "Cent", Kind: "ssh", SSHHost: "cent", SSHAuth: "password", RemoteSocket: "/var/run/docker.sock", LocalSocket: "/tmp/cent.sock"},
+	}
+	model.activeSystem = "local"
+	var requested []string
+	model.providerFor = func(_ context.Context, system config.System) (app.Provider, error) {
+		requested = append(requested, system.ID)
+		provider := newFakeProvider()
+		provider.snapshot = domain.BuildSnapshot(domain.Host{ID: "jarvis"}, []domain.Container{
+			probeTestContainer("web", "shop", domain.StateRunning, domain.HealthNone),
+			probeTestContainer("old", "", domain.StateExited, domain.HealthNone),
+		}, time.Now())
+		return provider, nil
+	}
+
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	model = updated.(Model)
+	if cmd == nil {
+		t.Fatal("opening Systems returned no probe command")
+	}
+	if model.systemProbes["local"].state != systemProbeChecking ||
+		model.systemProbes["jarvis"].state != systemProbeChecking ||
+		model.systemProbes["cent"].state != systemProbeSkipped {
+		t.Fatalf("probe states = %+v, want checking/checking/skipped", model.systemProbes)
+	}
+
+	model = drainCmds(t, model, cmd)
+	if len(requested) != 1 || requested[0] != "jarvis" {
+		t.Fatalf("factory called for %v, want only jarvis (active reuses its provider, password ssh skipped)", requested)
+	}
+	view := ansi.Strip(model.View())
+	for _, want := range []string{"● up", "2 containers", "● 1 running", "○ 1 stopped", "password login", "r refresh"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("systems overlay missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestSystemsOverlayShowsDownSystem(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 120, 40
+	model.systems = []config.System{
+		{ID: "local", Name: "local", Kind: "local"},
+		{ID: "vger", Name: "vger", Kind: "ssh", SSHHost: "vger", RemoteSocket: "/var/run/docker.sock", LocalSocket: "/tmp/vger.sock"},
+	}
+	model.activeSystem = "local"
+	model.providerFor = func(context.Context, config.System) (app.Provider, error) {
+		return nil, errors.New("ssh: connect to host vger port 22: No route to host")
+	}
+
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	model = drainCmds(t, updated.(Model), cmd)
+	view := ansi.Strip(model.View())
+	for _, want := range []string{"● down", "No route to host", "1 down"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("systems overlay missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestSystemsOverlayRefreshKeyReprobes(t *testing.T) {
+	model := testModel()
+	model.systems = []config.System{{ID: "local", Name: "local", Kind: "local"}}
+	model.activeSystem = "local"
+	model.openSystemsOverlay()
+	model.systemProbes = map[string]systemProbe{"local": {state: systemProbeUp}}
+
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	model = updated.(Model)
+	if cmd == nil || model.systemProbes["local"].state != systemProbeChecking {
+		t.Fatalf("cmd=%v state=%v, want a probe command and checking state", cmd != nil, model.systemProbes["local"].state)
+	}
+}
+
+func TestRenderProbeGroupsDropsWhatDoesNotFit(t *testing.T) {
+	probe := systemProbe{
+		state: systemProbeUp, latency: 3 * time.Millisecond, countsKnown: true,
+		counts: containerCounts{total: 14, running: 12, stopped: 2, stacks: 3},
+		engine: domain.EngineInfo{Images: 23, CPUs: 8, MemTotal: 32 << 30},
+	}
+	wide := ansi.Strip(renderProbeGroups(systemProbeGroups(probe), "", "", 4, 200))
+	for _, want := range []string{"● up 3ms", "14 containers", "● 12 running", "○ 2 stopped", "3 stacks", "23 images", "8 cpu · 32.0 GiB"} {
+		if !strings.Contains(wide, want) {
+			t.Fatalf("wide line %q missing %q", wide, want)
+		}
+	}
+	narrow := ansi.Strip(renderProbeGroups(systemProbeGroups(probe), "", "", 4, 40))
+	if !strings.Contains(narrow, "● up 3ms") || strings.Contains(narrow, "cpu") || len([]rune(narrow)) > 40 {
+		t.Fatalf("narrow line %q: want status kept, trailing groups dropped, ≤40 cells", narrow)
+	}
+}
+
+func TestRenderProbeGroupsTruncatesLongDownReason(t *testing.T) {
+	probe := systemProbe{state: systemProbeDown, note: strings.Repeat("very long ssh failure ", 10)}
+	line := ansi.Strip(renderProbeGroups(systemProbeGroups(probe), "", "", 4, 60))
+	if !strings.Contains(line, "● down") || !strings.HasSuffix(line, "…") || len([]rune(line)) > 60 {
+		t.Fatalf("line %q: want down + reason truncated with … within 60 cells", line)
+	}
+}
 
 func probeTestContainer(id, project string, state domain.ContainerState, health domain.HealthState) domain.Container {
 	return domain.Container{

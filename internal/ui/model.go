@@ -553,8 +553,11 @@ type Model struct {
 	activeSystem         string
 	systemsCursor        int
 	systemMode           systemOverlayMode
-	systemDraft          config.System
-	systemDraftNew       bool
+	// systemProbes is the Systems overlay's last-known status per system
+	// ID (see systems_probe.go). Refreshed on open and on "r".
+	systemProbes   map[string]systemProbe
+	systemDraft    config.System
+	systemDraftNew bool
 	// systemDraftPassword holds a keychain-mode system's password only
 	// while it's being typed in the Systems overlay — deliberately never
 	// added to config.System, so there's no path for it to round-trip
@@ -2374,6 +2377,13 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.status, m.statusErr = "test "+msg.system.Name+": connected", false
 		return m, nil
+	case systemProbeMsg:
+		// Ignore results for systems no longer tracked (deleted, or a probe
+		// round replaced since this one started).
+		if _, tracked := m.systemProbes[msg.systemID]; tracked {
+			m.systemProbes[msg.systemID] = msg.probe
+		}
+		return m, nil
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 	case tea.KeyMsg:
@@ -2561,6 +2571,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.openSettingsOverlay()
 	case "S":
 		m.openSystemsOverlay()
+		return m, m.startSystemProbes()
 	case "ctrl+k":
 		m.overlay = overlayCommandPalette
 		m.commandFilter = ""
@@ -3722,6 +3733,8 @@ func (m Model) handleSystemsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.status, m.statusErr = systemTestStatus(system), false
 			return m, m.testSystemCmd(system)
+		case "r":
+			return m, m.startSystemProbes()
 		case "a":
 			m.startAddSystem()
 		case "e":
@@ -3783,6 +3796,9 @@ func (m Model) handleSystemsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.moveSystemField(1)
 		case "ctrl+s":
 			m.saveSystemDraft()
+			if m.systemMode == systemModeList { // saved: its old status is stale
+				return m, m.startSystemProbes()
+			}
 		case "backspace":
 			m.editSystemFieldBackspace()
 		case "delete":
@@ -4529,6 +4545,7 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 		m.openSettingsOverlay()
 	case actions.OpenSystems:
 		m.openSystemsOverlay()
+		return m, m.startSystemProbes()
 	case actions.CommandPalette:
 		m.overlay = overlayCommandPalette
 		m.commandFilter = ""

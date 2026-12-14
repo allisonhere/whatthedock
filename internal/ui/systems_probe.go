@@ -3,9 +3,14 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
+	"github.com/allisonhere/tideui"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/config"
@@ -118,4 +123,219 @@ func factoryProbeCmd(system config.System, factory providerFactory) tea.Cmd {
 		defer provider.Close()
 		return systemProbeMsg{systemID: system.ID, probe: probeProvider(ctx, provider)}
 	}
+}
+
+// startSystemProbes marks every system checking (or skipped) and returns
+// one concurrent probe per checkable system.
+func (m *Model) startSystemProbes() tea.Cmd {
+	systems := config.NormalizeSystems(config.Settings{ActiveSystem: m.activeSystem, Systems: m.systems}).Systems
+	probes := make(map[string]systemProbe, len(systems))
+	demo := m.activeSystemConfig().Kind == "demo"
+	var cmds []tea.Cmd
+	for _, system := range systems {
+		switch {
+		case system.ID == m.activeSystem && m.provider != nil:
+			probes[system.ID] = systemProbe{state: systemProbeChecking}
+			cmds = append(cmds, activeProbeCmd(system.ID, m.provider))
+		case demo || m.providerFor == nil:
+			probes[system.ID] = systemProbe{state: systemProbeSkipped, note: "not checked"}
+		case system.Kind == "ssh" && system.SSHAuth == "password":
+			probes[system.ID] = systemProbe{state: systemProbeSkipped, note: "password login · press t to test"}
+		case validateSystem(system) != nil:
+			probes[system.ID] = systemProbe{state: systemProbeSkipped, note: "incomplete · press e to edit"}
+		default:
+			probes[system.ID] = systemProbe{state: systemProbeChecking}
+			cmds = append(cmds, factoryProbeCmd(system, m.providerFor))
+		}
+	}
+	m.systemProbes = probes
+	return tea.Batch(cmds...)
+}
+
+// softSurface mirrors tideui's unexported modalSurface: the background soft
+// panels paint. systemsOverlay pins Theme.Overlay to it (as the About
+// overlay does) so the coloured probe spans, which carry their own
+// background, always match the panel. Coloured text can't go inside a
+// SoftRow: its reset would wipe the row background.
+func softSurface(t tideui.Theme) lipgloss.Color {
+	if t.Overlay != "" {
+		return t.Overlay
+	}
+	if isDark(t.Bg) {
+		return adjustLightness(t.Bg, 0.06)
+	}
+	return adjustLightness(t.Bg, -0.06)
+}
+
+type probeSpan struct {
+	text  string
+	color lipgloss.Color // "" = the panel's normal text colour
+	bold  bool
+}
+
+// probeGroup is one unit of a stats line. Groups are ordered by
+// importance; renderProbeGroups drops whole groups from the right when the
+// line is too narrow, except a truncate group (single span), which is
+// shortened with "…" instead.
+type probeGroup struct {
+	spans    []probeSpan
+	truncate bool
+}
+
+func systemProbeGroups(p systemProbe) []probeGroup {
+	pal := activePalette
+	one := func(text string, color lipgloss.Color, bold bool) probeGroup {
+		return probeGroup{spans: []probeSpan{{text: text, color: color, bold: bold}}}
+	}
+	switch p.state {
+	case systemProbeChecking:
+		return []probeGroup{one("◌ checking…", pal.Warn, false)}
+	case systemProbeDown:
+		reason := one(p.note, pal.Muted, false)
+		reason.truncate = true
+		return []probeGroup{one("● down", pal.Bad, true), reason}
+	case systemProbeSkipped:
+		return []probeGroup{one("○ "+p.note, pal.Muted, false)}
+	case systemProbeUp:
+	default:
+		return []probeGroup{one("○ not checked · press r", pal.Muted, false)}
+	}
+
+	status := probeGroup{spans: []probeSpan{{text: "● up", color: pal.OK, bold: true}}}
+	if p.latency > 0 {
+		status.spans = append(status.spans, probeSpan{text: " " + formatProbeLatency(p.latency), color: pal.Muted})
+	}
+	groups := []probeGroup{status}
+	if p.countsKnown {
+		c := p.counts
+		ctrs := probeGroup{spans: []probeSpan{
+			{text: countLabel(c.total, "container")},
+			{text: fmt.Sprintf("  ● %d running", c.running), color: pal.OK},
+			{text: fmt.Sprintf("  ○ %d stopped", c.stopped), color: pal.Muted},
+		}}
+		if c.paused > 0 {
+			ctrs.spans = append(ctrs.spans, probeSpan{text: fmt.Sprintf("  ‖ %d paused", c.paused), color: pal.Warn})
+		}
+		if c.unhealthy > 0 {
+			ctrs.spans = append(ctrs.spans, probeSpan{text: fmt.Sprintf("  ! %d unhealthy", c.unhealthy), color: pal.Bad, bold: true})
+		}
+		groups = append(groups, ctrs)
+		if c.stacks > 0 {
+			groups = append(groups, one(countLabel(c.stacks, "stack"), "", false))
+		}
+	}
+	if p.engine.Images > 0 {
+		groups = append(groups, one(countLabel(p.engine.Images, "image"), "", false))
+	}
+	if p.engine.CPUs > 0 && p.engine.MemTotal > 0 {
+		groups = append(groups, one(fmt.Sprintf("%d cpu · %s", p.engine.CPUs, formatBytes(uint64(p.engine.MemTotal))), pal.Muted, false))
+	}
+	return groups
+}
+
+// systemsProbeHeaderGroups is the fleet line above the list.
+func systemsProbeHeaderGroups(systems []config.System, probes map[string]systemProbe) []probeGroup {
+	pal := activePalette
+	var up, down, checking, total, running int
+	for _, system := range systems {
+		probe := probes[system.ID]
+		switch probe.state {
+		case systemProbeUp:
+			up++
+			total += probe.counts.total
+			running += probe.counts.running
+		case systemProbeDown:
+			down++
+		case systemProbeChecking:
+			checking++
+		}
+	}
+	groups := []probeGroup{{spans: []probeSpan{{text: countLabel(len(systems), "system")}}}}
+	add := func(n int, text string, color lipgloss.Color) {
+		if n > 0 {
+			groups = append(groups, probeGroup{spans: []probeSpan{{text: text, color: color, bold: true}}})
+		}
+	}
+	add(up, fmt.Sprintf("● %d up", up), pal.OK)
+	add(down, fmt.Sprintf("● %d down", down), pal.Bad)
+	add(checking, fmt.Sprintf("◌ %d checking", checking), pal.Warn)
+	if up > 0 {
+		groups = append(groups, probeGroup{spans: []probeSpan{{text: fmt.Sprintf("%s · %d running", countLabel(total, "container"), running), color: pal.Muted}}})
+	}
+	return groups
+}
+
+// renderProbeGroups lays groups out on one line of exactly-styled spans
+// (every span, gap and the indent carry the surface background). The first
+// group always renders; later ones stop at the first that doesn't fit.
+func renderProbeGroups(groups []probeGroup, surface, fg lipgloss.Color, indent, width int) string {
+	pad := lipgloss.NewStyle().Background(surface)
+	const gap = "   "
+	var b strings.Builder
+	b.WriteString(pad.Render(strings.Repeat(" ", indent)))
+	used := indent
+	for i, group := range groups {
+		sep := 0
+		if i > 0 {
+			sep = len(gap)
+		}
+		plain := ""
+		for _, span := range group.spans {
+			plain += span.text
+		}
+		need := sep + lipgloss.Width(plain)
+		if i > 0 && used+need > width {
+			room := width - used - sep
+			if !group.truncate || room < 8 {
+				break
+			}
+			group.spans = []probeSpan{{text: ansi.Truncate(plain, room, "…"), color: group.spans[0].color}}
+			need = sep + lipgloss.Width(group.spans[0].text)
+		}
+		if i > 0 {
+			b.WriteString(pad.Render(gap))
+		}
+		for _, span := range group.spans {
+			color := span.color
+			if color == "" {
+				color = fg
+			}
+			b.WriteString(lipgloss.NewStyle().Background(surface).Foreground(color).Bold(span.bold).Render(span.text))
+		}
+		used += need
+	}
+	return b.String()
+}
+
+// systemRowSuffix is the selectable row's plain-text suffix: where the
+// system is, plus its engine once probed. Location first, so a narrow row
+// truncates the engine, not the address.
+func systemRowSuffix(system config.System, probe systemProbe) string {
+	summary := systemSummary(system)
+	if probe.state != systemProbeUp || probe.engine.Version == "" {
+		return summary
+	}
+	engine := probe.engine.Version
+	if !strings.HasPrefix(engine, "Podman ") {
+		engine = "Docker " + engine
+	}
+	return summary + " · " + engine
+}
+
+func formatProbeLatency(d time.Duration) string {
+	switch {
+	case d < time.Millisecond:
+		return "<1ms"
+	case d < time.Second:
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	default:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+}
+
+func countLabel(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

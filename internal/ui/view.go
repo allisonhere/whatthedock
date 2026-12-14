@@ -3458,21 +3458,31 @@ func (m Model) systemsOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "delete system", Content: content, Width: width})
 		return &overlay
 	default:
+		// Pin the surface so the coloured status spans' explicit background
+		// is exactly the panel's (see softSurface).
+		renderer.Styles.Theme.Overlay = softSurface(renderer.Styles.Theme)
+		surface, fg := renderer.Styles.Theme.Overlay, renderer.Styles.Theme.Fg
 		systems := config.NormalizeSystems(config.Settings{ActiveSystem: m.activeSystem, Systems: m.systems}).Systems
+		rows = append(rows, renderProbeGroups(systemsProbeHeaderGroups(systems, m.systemProbes), surface, fg, 2, contentWidth), "")
 		for i, system := range systems {
 			prefix := "  "
 			if system.ID == m.activeSystem {
 				prefix = "* "
 			}
-			rows = append(rows, renderer.RenderSoftRow(tideui.SoftRow{
-				Text:     prefix + system.Name,
-				Suffix:   systemSummary(system),
-				Selected: i == m.systemsCursor,
-			}, contentWidth))
+			probe := m.systemProbes[system.ID]
+			rows = append(rows,
+				renderer.RenderSoftRow(tideui.SoftRow{
+					Text:     prefix + system.Name,
+					Suffix:   systemRowSuffix(system, probe),
+					Selected: i == m.systemsCursor,
+				}, contentWidth),
+				renderProbeGroups(systemProbeGroups(probe), surface, fg, 4, contentWidth),
+			)
 		}
 		rows = append(rows, "", renderer.RenderSoftHints(contentWidth,
 			tideui.SoftHint{Key: "enter", Label: "switch"},
 			tideui.SoftHint{Key: "t", Label: "test"},
+			tideui.SoftHint{Key: "r", Label: "refresh"},
 			tideui.SoftHint{Key: "a", Label: "add"},
 			tideui.SoftHint{Key: "e", Label: "edit"},
 			tideui.SoftHint{Key: "d", Label: "delete"},
