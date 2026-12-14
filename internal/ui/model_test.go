@@ -3538,11 +3538,62 @@ func TestSystemsOverlaySwitchesProvider(t *testing.T) {
 	if requested.ID != "jarvis" || model.activeSystem != "jarvis" {
 		t.Fatalf("requested/active = %#v/%q, want jarvis", requested, model.activeSystem)
 	}
+	if model.overlay != overlayNone {
+		t.Fatalf("overlay = %v, want closed once the switch connects", model.overlay)
+	}
 	if model.selected != nil || model.selectedID.ID != "" || !model.loading {
 		t.Fatalf("state after switch selected=%#v id=%#v loading=%v, want reset/loading", model.selected, model.selectedID, model.loading)
 	}
 	if cmd == nil {
 		t.Fatal("switch update returned nil cmd, want refresh/events batch")
+	}
+}
+
+func TestSystemsOverlayEnterOnConnectedSystemCloses(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 120, 30
+	local := config.System{ID: "local", Name: "local", Kind: "local"}
+	model.systems = []config.System{local, {ID: "jarvis", Name: "Jarvis", Kind: "ssh", SSHHost: "allie@jarvis", RemoteSocket: "/var/run/docker.sock", LocalSocket: "/tmp/jarvis.sock"}}
+	model.activeSystem, model.connectedSystem = "local", local
+	switched := false
+	model.providerFor = func(context.Context, config.System) (app.Provider, error) {
+		switched = true
+		return newFakeProvider(), nil
+	}
+	model.overlay = overlaySystems
+	model.systemsCursor = 0
+
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	if model.overlay != overlayNone {
+		t.Fatalf("overlay = %v, want closed after selecting the connected system", model.overlay)
+	}
+	if cmd != nil || switched {
+		t.Fatalf("cmd=%v switched=%v, want no reconnect to the live system", cmd != nil, switched)
+	}
+	if model.statusErr || model.status != "system: local" {
+		t.Fatalf("status = %q (err %v), want \"system: local\"", model.status, model.statusErr)
+	}
+}
+
+func TestSystemsOverlayFailedSwitchStaysOpen(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 120, 30
+	local := config.System{ID: "local", Name: "local", Kind: "local"}
+	model.systems = []config.System{local, {ID: "jarvis", Name: "Jarvis", Kind: "ssh", SSHHost: "allie@jarvis", RemoteSocket: "/var/run/docker.sock", LocalSocket: "/tmp/jarvis.sock"}}
+	model.activeSystem, model.connectedSystem = "local", local
+	model.providerFor = func(context.Context, config.System) (app.Provider, error) {
+		return nil, errors.New("ssh: connect to host jarvis port 22: No route to host")
+	}
+	model.overlay = overlaySystems
+	model.systemsCursor = 1
+
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	updated, _ = model.Update(runCmd(t, cmd))
+	model = updated.(Model)
+	if model.overlay != overlaySystems || model.activeSystem != "local" || !model.statusErr {
+		t.Fatalf("overlay=%v active=%q statusErr=%v, want overlay open on local with an error", model.overlay, model.activeSystem, model.statusErr)
 	}
 }
 

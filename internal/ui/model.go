@@ -3723,6 +3723,15 @@ func (m Model) handleSystemsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.status, m.statusErr = "system: "+err.Error(), true
 				return m, nil
 			}
+			// Selecting the system you're already on has nothing to switch:
+			// close the overlay rather than leave it open with a stale
+			// "switching…" status. A successful switch to another system
+			// closes it too (systemSwitchMsg); a failed one keeps it open.
+			if m.alreadyConnectedTo(system) {
+				m.overlay = overlayNone
+				m.status, m.statusErr = "system: "+system.Name, false
+				return m, nil
+			}
 			m.status, m.statusErr = systemSwitchStatus(system), false
 			return m, m.switchSystemCmd(system)
 		case "t":
@@ -4184,7 +4193,7 @@ func (m Model) switchSystemCmd(system config.System) tea.Cmd {
 			return systemSwitchMsg{err: errors.New("system switching is unavailable in demo mode")}
 		}
 	}
-	if system.ID == "" || (system == m.connectedSystem && system.SSHAuth != "password") {
+	if system.ID == "" || m.alreadyConnectedTo(system) {
 		return nil
 	}
 	if m.providerFor == nil {
@@ -4325,6 +4334,14 @@ func validateSystem(system config.System) error {
 		return fmt.Errorf("unknown system kind %q", system.Kind)
 	}
 	return nil
+}
+
+// alreadyConnectedTo reports whether switching to system would be a no-op
+// because it is the live connection. A password-SSH system never counts: its
+// tunnel may have dropped, so selecting it again re-opens the prompt to
+// reconnect.
+func (m Model) alreadyConnectedTo(system config.System) bool {
+	return system.ID != "" && system == m.connectedSystem && system.SSHAuth != "password"
 }
 
 func systemSwitchStatus(system config.System) string {
