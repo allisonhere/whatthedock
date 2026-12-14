@@ -1833,14 +1833,19 @@ func problemInsight(row problemRow) string {
 }
 
 func (m Model) snapshotContainers() []domain.Container {
+	return flattenSnapshot(m.snapshot)
+}
+
+// flattenSnapshot lists every container in a snapshot: compose services
+// first, then standalone containers.
+func flattenSnapshot(snapshot domain.Snapshot) []domain.Container {
 	var containers []domain.Container
-	for _, project := range m.snapshot.Projects {
+	for _, project := range snapshot.Projects {
 		for _, service := range project.Services {
 			containers = append(containers, service.Containers...)
 		}
 	}
-	containers = append(containers, m.snapshot.Standalone...)
-	return containers
+	return append(containers, snapshot.Standalone...)
 }
 
 // dashboardSummary is the Dashboard overlay's fleet-wide rollup — a
