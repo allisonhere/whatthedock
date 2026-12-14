@@ -350,3 +350,21 @@ func TestSelectedSystemTextIsWhiteInEveryTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemsOverlayIgnoresASupersededProbeRound(t *testing.T) {
+	model := testModel()
+	model.width, model.height = 120, 40
+	model.systems = []config.System{{ID: "local", Name: "local", Kind: "local"}}
+	model.activeSystem = "local"
+	model.startSystemProbes()
+	model.startSystemProbes() // gen 2 replaces round 1
+	model.systemProbes["local"] = systemProbe{state: systemProbeChecking}
+	updated, _ := model.Update(systemProbeMsg{
+		systemID: "local", gen: 1,
+		probe: systemProbe{state: systemProbeDown, note: "stale"},
+	})
+	model = updated.(Model)
+	if got := model.systemProbes["local"].state; got != systemProbeChecking {
+		t.Fatalf("state = %v after a superseded probe round, want checking", got)
+	}
+}

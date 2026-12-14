@@ -56,6 +56,7 @@ type engineInfoProvider interface {
 
 type systemProbeMsg struct {
 	systemID string
+	gen      uint64
 	probe    systemProbe
 }
 
@@ -99,17 +100,17 @@ func probeProvider(ctx context.Context, provider app.Provider) systemProbe {
 
 // activeProbeCmd probes the already-connected provider. It must not Close
 // it: the main view is still using it.
-func activeProbeCmd(systemID string, provider app.Provider) tea.Cmd {
+func activeProbeCmd(systemID string, provider app.Provider, gen uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), systemProbeTimeout)
 		defer cancel()
-		return systemProbeMsg{systemID: systemID, probe: probeProvider(ctx, provider)}
+		return systemProbeMsg{systemID: systemID, gen: gen, probe: probeProvider(ctx, provider)}
 	}
 }
 
 // factoryProbeCmd builds a throwaway provider, the same path the "t" test
 // uses, so an SSH system gets (and reuses) its normal tunnel.
-func factoryProbeCmd(system config.System, factory providerFactory) tea.Cmd {
+func factoryProbeCmd(system config.System, factory providerFactory, gen uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), systemProbeTimeout)
 		defer cancel()
@@ -118,10 +119,10 @@ func factoryProbeCmd(system config.System, factory providerFactory) tea.Cmd {
 			err = errors.New("system provider is unavailable")
 		}
 		if err != nil {
-			return systemProbeMsg{systemID: system.ID, probe: systemProbe{state: systemProbeDown, note: friendlyDockerError(err)}}
+			return systemProbeMsg{systemID: system.ID, gen: gen, probe: systemProbe{state: systemProbeDown, note: friendlyDockerError(err)}}
 		}
 		defer provider.Close()
-		return systemProbeMsg{systemID: system.ID, probe: probeProvider(ctx, provider)}
+		return systemProbeMsg{systemID: system.ID, gen: gen, probe: probeProvider(ctx, provider)}
 	}
 }
 
@@ -131,12 +132,14 @@ func (m *Model) startSystemProbes() tea.Cmd {
 	systems := config.NormalizeSystems(config.Settings{ActiveSystem: m.activeSystem, Systems: m.systems}).Systems
 	probes := make(map[string]systemProbe, len(systems))
 	demo := m.activeSystemConfig().Kind == "demo"
+	m.systemProbeGen++
+	gen := m.systemProbeGen
 	var cmds []tea.Cmd
 	for _, system := range systems {
 		switch {
 		case system.ID == m.activeSystem && m.provider != nil:
 			probes[system.ID] = systemProbe{state: systemProbeChecking}
-			cmds = append(cmds, activeProbeCmd(system.ID, m.provider))
+			cmds = append(cmds, activeProbeCmd(system.ID, m.provider, gen))
 		case demo || m.providerFor == nil:
 			probes[system.ID] = systemProbe{state: systemProbeSkipped, note: "not checked"}
 		case system.Kind == "ssh" && system.SSHAuth == "password":
@@ -145,7 +148,7 @@ func (m *Model) startSystemProbes() tea.Cmd {
 			probes[system.ID] = systemProbe{state: systemProbeSkipped, note: "incomplete · press e to edit"}
 		default:
 			probes[system.ID] = systemProbe{state: systemProbeChecking}
-			cmds = append(cmds, factoryProbeCmd(system, m.providerFor))
+			cmds = append(cmds, factoryProbeCmd(system, m.providerFor, gen))
 		}
 	}
 	m.systemProbes = probes

@@ -573,6 +573,7 @@ type Model struct {
 	// systemProbes is the Systems overlay's last-known status per system
 	// ID (see systems_probe.go). Refreshed on open and on "r".
 	systemProbes   map[string]systemProbe
+	systemProbeGen uint64
 	systemDraft    config.System
 	systemDraftNew bool
 	// systemDraftPassword holds a keychain-mode system's password only
@@ -2419,10 +2420,12 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status, m.statusErr = "test "+msg.system.Name+": connected", false
 		return m, nil
 	case systemProbeMsg:
-		// Ignore results for systems no longer tracked (deleted, or a probe
-		// round replaced since this one started).
-		if _, tracked := m.systemProbes[msg.systemID]; tracked {
-			m.systemProbes[msg.systemID] = msg.probe
+		// Ignore results from a replaced probe round or a system no longer
+		// tracked (deleted).
+		if msg.gen == m.systemProbeGen {
+			if _, tracked := m.systemProbes[msg.systemID]; tracked {
+				m.systemProbes[msg.systemID] = msg.probe
+			}
 		}
 		return m, nil
 	case tea.MouseMsg:
