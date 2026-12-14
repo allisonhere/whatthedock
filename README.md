@@ -3,8 +3,8 @@
 ![WHAT THE DOCK?! logo](assets/whatthedock.png)
 
 > [![NEW: Podman support](https://img.shields.io/badge/NEW-Podman%20support-e5484d?style=for-the-badge)](docs/podman.md)
-> **WhatTheDock now runs on Podman.** Set a system's Docker host to `podman`
-> and everything works the same: browsing, logs, Compose, and image updates
+> **WhatTheDock now runs on Podman.** Start the Podman socket and it is
+> detected automatically, with no setup when Docker isn't running. Everything works the same: browsing, logs, Compose, and image updates
 > with rollback. It's on `main` now and ships in the next release.
 > [Set it up in two minutes →](docs/podman.md)
 

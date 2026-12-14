@@ -18,7 +18,12 @@ Tested with rootless Podman 6.2.1. Podman 4.4 or newer is expected to work.
    For rootful Podman use `sudo systemctl enable --now podman.socket`; your
    user then needs read/write access to `/run/podman/podman.sock`.
 
-2. Press `S`, add a `local` system, and set **Docker host** to:
+   That's it if Docker isn't running: with no `DOCKER_HOST` set and no
+   answering Docker socket, the default local system connects to Podman on
+   its own, and `S` shows it as `podman (…, detected)`. When Docker is
+   running too, Docker wins; use step 2 to pick Podman explicitly.
+
+2. To choose Podman explicitly, press `S`, add a `local` system, and set **Docker host** to:
 
    ```text
    podman
