@@ -5,19 +5,20 @@
 > [![NEW: Podman support](https://img.shields.io/badge/NEW-Podman%20support-e5484d?style=for-the-badge)](docs/podman.md)
 > **WhatTheDock now runs on Podman.** Start the Podman socket and it is
 > detected automatically, with no setup when Docker isn't running. Everything works the same: browsing, logs, Compose, and image updates
-> with rollback. New in v0.2.0.
+> with rollback. New in v0.1.41.
 > [Set it up in two minutes →](docs/podman.md)
 
 > [![NEW: File browser](https://img.shields.io/badge/NEW-File%20browser-e5484d?style=for-the-badge)](#files)
 > **Browse and move files in any container.** Press `F` for two panes, this
 > machine and the container: copy, move, rename, delete, edit in your editor,
 > and change permissions and owners. New in
-> v0.2.0. [See how it works →](#files)
+> v0.1.41. [See how it works →](#files)
 
 > [![NEW: Vulnerability scanning](https://img.shields.io/badge/NEW-Vulnerability%20scanning-e5484d?style=for-the-badge)](#vulnerabilities)
 > **See what's vulnerable before it bites.** Press `V` to scan a container's
 > image with [Trivy](https://trivy.dev), right on this machine, and see what's
-> critical, what has a fix, and whether an update fixes it. New in v0.2.0.
+> critical, what has a fix, and whether an update fixes it. It's on `main`
+> now and ships in the next release.
 > [See how it works →](#vulnerabilities)
 
 **A fast, keyboard-driven terminal app for Docker and Podman.** See every

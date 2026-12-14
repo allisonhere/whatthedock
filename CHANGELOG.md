@@ -3,7 +3,7 @@
 Notable changes to WhatTheDock. Versions follow the git tags; patch releases that
 only re-cut a build are folded into the nearest entry.
 
-## [0.2.0] - 2026-12-14
+## [Unreleased]
 
 ### Added
 - Vulnerability scanning: `V` on a container scans its image with Trivy (when
@@ -35,6 +35,27 @@ only re-cut a build are folded into the nearest entry.
   unfixed findings, edit ignored IDs, and set the `whatthedock watch` alert
   level. With alerts on, `watch` rescans running images daily and notifies
   about new critical (or high) findings once each.
+
+### Fixed
+- `whatthedock watch` could lose or corrupt `watch-state.json` when two
+  saves overlapped (several systems, or an image check and a security scan
+  at once), so already-announced updates were announced again.
+- After an out-of-memory kill that the restart policy recovered from, the
+  container's next normal stop was reported as another unexpected
+  out-of-memory kill.
+- File browser: moving between folders quickly could put a pane back in a
+  folder you had already left, and viewing a second file before the first
+  had loaded could show the first one.
+- File browser: saving a file edited in `$EDITOR` overwrote the container's
+  copy without asking when it couldn't be re-read to check for changes
+  (it had grown too large, permissions, or a dropped connection). It now
+  asks first.
+- Systems overlay: refreshing (`r`) or reopening it while a check was still
+  running could show the older check's result.
+
+## [0.1.41] - 2026-12-14
+
+### Added
 - File browser: `F` on a container opens two panes, this machine and the
   container, keyed like TideFTP. Copy or move between them (`c`/`m`) or within
   a side with a clipboard (`y`/`x`/`p`); rename (`F2`), new folder/file
