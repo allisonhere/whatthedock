@@ -81,7 +81,8 @@ hold reason; `y` deploys anyway, for that run only. History lists each hold
 with its reason.
 
 Reports are kept in the same cache as the TUI's scans, and reused while
-Trivy's database hasn't changed.
+Trivy's database hasn't changed. Both sides of a comparison always come from
+the same database: if one report is older, that image is scanned again.
 
 ## Run it as a service (Linux)
 

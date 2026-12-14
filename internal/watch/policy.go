@@ -123,20 +123,44 @@ func (w *systemWatcher) judge(ctx context.Context, plan imageupdates.Plan, scann
 		return unavailable("the exact candidate digest is unknown, so it can't be scanned")
 	}
 
-	current, err := w.report(ctx, info, runningID, func(ctx context.Context) (vulnscan.Report, error) {
+	scanCurrent := func(ctx context.Context) (vulnscan.Report, error) {
 		img := vulnscan.Image{ID: runningID, Name: plan.Check.OriginalReference, RepoDigests: repoDigests}
 		return vulnscan.ScanImage(ctx, scanner, vulnscan.Targets(img, where), nil)
-	})
-	if err != nil {
-		return unavailable("scanning the running image failed: " + err.Error())
 	}
 	// The candidate is scanned only as the exact digest that would be
 	// deployed; there's no fallback to anything else.
-	next, err := w.report(ctx, info, candidateID, func(ctx context.Context) (vulnscan.Report, error) {
-		return scanner.Scan(ctx, candidate, nil)
-	})
-	if err != nil {
+	scanNext := func(ctx context.Context) (vulnscan.Report, error) { return scanner.Scan(ctx, candidate, nil) }
+	currentFailed := func(err error) verdict { return unavailable("scanning the running image failed: " + err.Error()) }
+	nextFailed := func(err error) verdict {
 		return unavailable("scanning candidate " + shortDigest(plan.Check.Remote.PlatformManifest.String()) + " failed: " + err.Error())
+	}
+
+	current, err := w.report(ctx, info, runningID, false, scanCurrent)
+	if err != nil {
+		return currentFailed(err)
+	}
+	next, err := w.report(ctx, info, candidateID, false, scanNext)
+	if err != nil {
+		return nextFailed(err)
+	}
+	// Both sides must come from the same vulnerability database: a scan can
+	// refresh Trivy's database, which would leave a cached report on the
+	// other side comparing old data with new. Rescan the older side.
+	if !current.DBUpdated.IsZero() && !next.DBUpdated.IsZero() && !current.DBUpdated.Equal(next.DBUpdated) {
+		if current.DBUpdated.Before(next.DBUpdated) {
+			current, err = w.report(ctx, info, runningID, true, scanCurrent)
+			if err != nil {
+				return currentFailed(err)
+			}
+		} else {
+			next, err = w.report(ctx, info, candidateID, true, scanNext)
+			if err != nil {
+				return nextFailed(err)
+			}
+		}
+		if !current.DBUpdated.Equal(next.DBUpdated) {
+			return unavailable("the two scans used different vulnerability databases; trying again next check")
+		}
 	}
 
 	introduced := vulnscan.CriticalIntroduced(current.Findings, next.Findings, ignored)
@@ -165,10 +189,10 @@ func (w *systemWatcher) judge(ctx context.Context, plan imageupdates.Plan, scann
 }
 
 // report returns a current cached report for imageID, or scans and caches
-// one. A report made with an older vulnerability database is rescanned, so
-// both sides of a comparison use the same database.
-func (w *systemWatcher) report(ctx context.Context, info vulnscan.Info, imageID string, scan func(context.Context) (vulnscan.Report, error)) (vulnscan.Report, error) {
-	if r, ok := w.deps.VulnCache.Get(imageID); ok && !r.Stale(info.DBUpdated) {
+// one (always, with force). A report made with an older vulnerability
+// database than info's is rescanned.
+func (w *systemWatcher) report(ctx context.Context, info vulnscan.Info, imageID string, force bool, scan func(context.Context) (vulnscan.Report, error)) (vulnscan.Report, error) {
+	if r, ok := w.deps.VulnCache.Get(imageID); ok && !force && !r.Stale(info.DBUpdated) {
 		return r, nil
 	}
 	scanCtx, cancel := context.WithTimeout(ctx, policyScanTimeout)

@@ -3,6 +3,8 @@ package ui
 import (
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/allisonhere/whatthedock/internal/domain"
 	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/opencontainers/go-digest"
@@ -12,6 +14,20 @@ import (
 // Security). watch writes a Held record to the update history; Image Updates
 // shows it on the matching entry, in its details, and in the deploy review,
 // where deploying anyway works exactly as before.
+
+// loadImageHolds reads the update history for the holds it carries. It's
+// read-only: retained-image cleanup stays with the History view
+// (loadImageHistory).
+func (m Model) loadImageHolds() tea.Cmd {
+	store, epoch := m.imageUpdateStore(), m.systemEpoch
+	return func() tea.Msg {
+		records, err := store.History()
+		for i := range records {
+			records[i].Plan.Data = nil
+		}
+		return imageUpdateHistoryMsg{epoch, records, err}
+	}
+}
 
 // imageHoldRecord returns the Held record for a workload's candidate, if
 // the latest history record for that workload and candidate is a hold. A

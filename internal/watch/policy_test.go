@@ -12,6 +12,7 @@ import (
 
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/config"
+	"github.com/allisonhere/whatthedock/internal/demo"
 	"github.com/allisonhere/whatthedock/internal/domain"
 	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/allisonhere/whatthedock/internal/registry"
@@ -55,10 +56,14 @@ type policyScanner struct {
 	findings map[string][]vulnscan.Finding
 	errs     map[string]error
 	refs     []string
+	// db is the vulnerability database every scan reports using.
+	db time.Time
 }
 
+var testDB = time.Date(2026, 12, 14, 7, 0, 0, 0, time.UTC)
+
 func (s *policyScanner) Info(context.Context) (vulnscan.Info, error) {
-	return vulnscan.Info{Version: "1", DBUpdated: time.Now().Add(-time.Hour)}, nil
+	return vulnscan.Info{Version: "1", DBUpdated: s.db}, nil
 }
 
 func (s *policyScanner) Scan(_ context.Context, t vulnscan.Target, _ func(string)) (vulnscan.Report, error) {
@@ -68,7 +73,7 @@ func (s *policyScanner) Scan(_ context.Context, t vulnscan.Target, _ func(string
 	if err := s.errs[t.Ref]; err != nil {
 		return vulnscan.Report{}, err
 	}
-	return vulnscan.Report{ImageID: t.ImageID, ScannedAt: time.Now(), DBUpdated: time.Now().Add(-time.Hour), Findings: s.findings[t.ImageID]}, nil
+	return vulnscan.Report{ImageID: t.ImageID, ScannedAt: time.Now(), DBUpdated: s.db, Findings: s.findings[t.ImageID]}, nil
 }
 
 type policyRig struct {
@@ -86,7 +91,7 @@ func newPolicyRig(t *testing.T, hold bool) *policyRig {
 	var settings config.Settings
 	settings.ImageUpdates.AutoUpdateContainers = "local/web local/app-db-1"
 	settings.Security.HoldCriticalUpdates = hold
-	rig := &policyRig{provider: &fakeProvider{containers: []domain.Container{web, db}}, scanner: &policyScanner{findings: map[string][]vulnscan.Finding{}, errs: map[string]error{}}, out: &sink{}}
+	rig := &policyRig{provider: &fakeProvider{containers: []domain.Container{web, db}}, scanner: &policyScanner{findings: map[string][]vulnscan.Finding{}, errs: map[string]error{}, db: testDB}, out: &sink{}}
 	rig.w = testWatcher(t, settings, rig.out)
 	rig.w.deps.Scanner = func() (vulnscan.Scanner, error) { return rig.scanner, nil }
 	rig.w.deps.VulnCache = vulnscan.NewCache("")
@@ -299,5 +304,147 @@ func TestPolicyIgnoredIDsDontHold(t *testing.T) {
 	rig.run()
 	if got := rig.lastDeployed(); got != "app/db,web" {
 		t.Fatalf("deployed %q", got)
+	}
+}
+
+func TestPolicyRescansACachedCandidateFromAnOlderDatabase(t *testing.T) {
+	rig := newPolicyRig(t, true)
+	// A report of the candidate cached under yesterday's database, before a
+	// critical CVE was published.
+	rig.w.deps.VulnCache.Put(vulnscan.Report{ImageID: webImage.candidate.String(), DBUpdated: testDB.Add(-24 * time.Hour), ScannedAt: time.Now()})
+	// Trivy reports yesterday's database up front (so the cached report
+	// isn't stale yet), then refreshes it during the running-image scan.
+	info := rig.scanner.db.Add(-24 * time.Hour)
+	rig.w.deps.Scanner = func() (vulnscan.Scanner, error) { return infoOverride{rig.scanner, info}, nil }
+	rig.scanner.findings[webImage.candidate.String()] = []vulnscan.Finding{{ID: "CVE-2026-9100", Package: "openssl", Severity: vulnscan.SeverityCritical}}
+	rig.run()
+	if got := rig.lastDeployed(); got != "app/db" {
+		t.Fatalf("deployed %q: the stale candidate report was trusted", got)
+	}
+	held := rig.held(t)
+	if len(held) != 1 || len(held[0].Hold.Findings) != 1 || held[0].Hold.Findings[0].ID != "CVE-2026-9100" {
+		t.Fatalf("held %+v", held)
+	}
+}
+
+// infoOverride reports a fixed database date from Info.
+type infoOverride struct {
+	*policyScanner
+	db time.Time
+}
+
+func (o infoOverride) Info(context.Context) (vulnscan.Info, error) {
+	return vulnscan.Info{Version: "1", DBUpdated: o.db}, nil
+}
+
+// e2eRun runs one watch check against a fresh demo provider through the
+// real registry check, policy, deployment engine and history store, with
+// only the scanner faked. critical names the containers whose candidate
+// gets a critical finding.
+type e2eResult struct {
+	before, after map[string]string // container name → image ID
+	candidate     map[string]string // container name → candidate image ID
+	sentToEngine  []string          // plan labels the real Deploy received
+	history       map[string]imageupdates.Record
+}
+
+func e2eRun(t *testing.T, critical ...string) e2eResult {
+	t.Helper()
+	provider := demo.NewProvider()
+	var settings config.Settings
+	settings.ImageUpdates.AutoUpdateContainers = "demo/media-jellyfin-1 demo/reverse-proxy"
+	settings.Security.HoldCriticalUpdates = true
+	w := testWatcher(t, settings, &sink{}) // real Deploy and History defaults
+	w.deps.VulnCache = vulnscan.NewCache("")
+	ctx := context.Background()
+	images := func() map[string]string {
+		snap, err := provider.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, c := range Containers(snap) {
+			out[c.DisplayName()] = c.ImageID
+		}
+		return out
+	}
+	res := e2eResult{before: images(), candidate: map[string]string{}, history: map[string]imageupdates.Record{}}
+	snap, _ := provider.Snapshot(ctx)
+	containers := Containers(snap)
+	results := newRegistryCheck()(ctx, provider, containers, settings.ImageUpdates.Options())
+	scanner := &policyScanner{db: testDB, errs: map[string]error{}, findings: map[string][]vulnscan.Finding{}}
+	for _, c := range containers {
+		r := results[c.ID]
+		if !r.Eligible() {
+			continue
+		}
+		res.candidate[c.DisplayName()] = r.Remote.Configuration.String()
+		for _, name := range critical {
+			if name == c.DisplayName() {
+				scanner.findings[r.Remote.Configuration.String()] = []vulnscan.Finding{{ID: "CVE-2026-9001", Package: "openssl", Severity: vulnscan.SeverityCritical}}
+			}
+		}
+	}
+	w.deps.Scanner = func() (vulnscan.Scanner, error) { return scanner, nil }
+	realDeploy := w.deps.Deploy
+	w.deps.Deploy = func(ctx context.Context, p app.Provider, sys config.System, st config.Settings, plans []imageupdates.Plan) []imageupdates.Record {
+		for _, plan := range plans {
+			res.sentToEngine = append(res.sentToEngine, planLabel(plan))
+		}
+		return realDeploy(ctx, p, sys, st, plans)
+	}
+	w.checkImages(ctx, provider, func(context.Context, app.Provider, []domain.Container, imageupdates.Options) map[domain.ResourceID]imageupdates.Result {
+		return results
+	})
+	res.after = images()
+	records, err := w.deps.History.History()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		if _, seen := res.history[planLabel(r.Plan)]; !seen { // newest first
+			res.history[planLabel(r.Plan)] = r
+		}
+	}
+	return res
+}
+
+// TestPolicyEndToEndWithTheRealDeployPath: a held standalone container
+// keeps its image while the same update, clean, goes through the real
+// engine (recreate and health verification); a held Compose service is
+// never handed to the engine.
+func TestPolicyEndToEndWithTheRealDeployPath(t *testing.T) {
+	held := e2eRun(t, "reverse-proxy", "media-jellyfin-1")
+	if held.candidate["reverse-proxy"] == "" || held.candidate["media-jellyfin-1"] == "" {
+		t.Fatalf("demo updates not available: %v", held.candidate)
+	}
+	if held.after["reverse-proxy"] != held.before["reverse-proxy"] || held.after["media-jellyfin-1"] != held.before["media-jellyfin-1"] {
+		t.Fatalf("a held workload changed: before %v after %v", held.before, held.after)
+	}
+	if len(held.sentToEngine) != 0 {
+		t.Fatalf("held plans reached the deployment engine: %v", held.sentToEngine)
+	}
+	for _, name := range []string{"reverse-proxy", "media-stack/jellyfin"} {
+		if r := held.history[name]; r.Result != imageupdates.Held || r.Hold == nil || len(r.Hold.Findings) != 1 {
+			t.Fatalf("%s: latest record %s %+v", name, r.Result, r.Hold)
+		}
+	}
+
+	// Control: the same standalone update with a clean candidate deploys
+	// through the existing engine, health check included.
+	clean := e2eRun(t, "media-jellyfin-1")
+	if clean.after["reverse-proxy"] != clean.candidate["reverse-proxy"] {
+		t.Fatalf("clean update not deployed: %s, want %s", clean.after["reverse-proxy"], clean.candidate["reverse-proxy"])
+	}
+	if r := clean.history["reverse-proxy"]; r.Result != imageupdates.Succeeded || r.Verification == "" {
+		t.Fatalf("clean update record %s %q", r.Result, r.Verification)
+	}
+	for _, name := range clean.sentToEngine {
+		if name == "media-stack/jellyfin" {
+			t.Fatal("the held Compose service reached the engine")
+		}
+	}
+	if clean.after["media-jellyfin-1"] != clean.before["media-jellyfin-1"] {
+		t.Fatal("held Compose service changed")
 	}
 }

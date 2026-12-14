@@ -232,7 +232,7 @@ func (m Model) openImageUpdates(tab int) (Model, tea.Cmd) {
 		m.imageUpdates.chosen = make(map[domain.ResourceID]bool)
 	}
 	// The history carries holds recorded by `whatthedock watch`.
-	history := m.loadImageHistory()
+	history := m.loadImageHolds()
 	if len(m.imageUpdates.results) == 0 && m.imageUpdates.cancel == nil {
 		cmd := m.checkImageUpdates(m.snapshotContainers(), false)
 		return m, tea.Batch(cmd, history)
