@@ -8,6 +8,12 @@
 > with rollback. It's on `main` now and ships in the next release.
 > [Set it up in two minutes →](docs/podman.md)
 
+> [![NEW: File browser](https://img.shields.io/badge/NEW-File%20browser-e5484d?style=for-the-badge)](#files)
+> **Browse and move files in any container.** Press `F` for two panes, this
+> machine and the container: copy, move, rename, delete, edit in your editor,
+> and change permissions and owners. It's on `main` now and ships in the next
+> release. [See how it works →](#files)
+
 **A fast, keyboard-driven terminal app for Docker and Podman.** See every
 container on every host and spot the broken ones. Fix them, update them
 safely, and get back to work without typing a single `docker` command.
@@ -510,6 +516,8 @@ Settings live in your platform config directory. On Linux that is usually:
 ```
 
 ## Files
+
+![NEW](https://img.shields.io/badge/NEW-e5484d?style=flat-square)
 
 `F` on a container (or `Ctrl+K` → *Browse container files*) opens a two-pane
 file browser: **this machine** on the left, the **container** on the right. On
