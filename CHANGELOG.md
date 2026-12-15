@@ -40,6 +40,10 @@ only re-cut a build are folded into the nearest entry.
   about new critical (or high) findings once each.
 
 ### Fixed
+- Security updates: WhatTheDock now requires Go 1.26.12, which fixes known
+  vulnerabilities in Go's standard library, and updates its SSH library, where
+  a misbehaving server could hang a connection, and its OpenTelemetry
+  libraries.
 - `whatthedock watch` could lose or corrupt `watch-state.json` when two
   saves overlapped (several systems, or an image check and a security scan
   at once), so already-announced updates were announced again.
