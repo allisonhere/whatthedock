@@ -21,3 +21,19 @@ jobs:
       - run: go test -race ./...
       - run: go vet ./...
       - run: go build -buildvcs=false ./...
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The Go version comes from go.mod, the same as the release build, so
+      # this catches standard library fixes the pinned version is missing.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # Install, then run: `go run ...@latest` can switch to a newer Go and
+      # scan that standard library instead of the one releases ship.
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...

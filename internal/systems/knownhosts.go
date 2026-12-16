@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"os"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -14,8 +13,11 @@ const hybridHostKeyType = "ssh-mldsa44-ed25519"
 
 func loadKnownHosts(path string) (ssh.HostKeyCallback, error) {
 	callback, err := knownhosts.New(path)
-	// Use the unmodified file as soon as the SSH library supports this key.
-	if err == nil || !strings.HasSuffix(err.Error(), ": ssh: unknown key algorithm: "+hybridHostKeyType) {
+	// Use the unmodified file when the SSH library accepts it. Older versions
+	// reject the hybrid key as an unknown algorithm; newer ones know it but
+	// need a Go release with ML-DSA ("ML-DSA is not available in this build").
+	// Either way, retry without those entries; any other error comes back as is.
+	if err == nil {
 		return callback, err
 	}
 
