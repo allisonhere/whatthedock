@@ -81,10 +81,10 @@ func countContainers(snapshot domain.Snapshot) containerCounts {
 
 // probeProvider pings, then gathers counts and engine details. Only the
 // ping decides up/down; a failed Snapshot or EngineInfo just shows less.
-func probeProvider(ctx context.Context, provider app.Provider) systemProbe {
+func probeProvider(ctx context.Context, system config.System, provider app.Provider) systemProbe {
 	start := time.Now()
 	if err := provider.Ping(ctx); err != nil {
-		return systemProbe{state: systemProbeDown, note: friendlyDockerError(err)}
+		return systemProbe{state: systemProbeDown, note: friendlyDockerError(explainRefusedTunnel(ctx, system, err))}
 	}
 	probe := systemProbe{state: systemProbeUp, latency: time.Since(start)}
 	if snapshot, err := provider.Snapshot(ctx); err == nil {
@@ -100,11 +100,11 @@ func probeProvider(ctx context.Context, provider app.Provider) systemProbe {
 
 // activeProbeCmd probes the already-connected provider. It must not Close
 // it: the main view is still using it.
-func activeProbeCmd(systemID string, provider app.Provider, gen uint64) tea.Cmd {
+func activeProbeCmd(system config.System, provider app.Provider, gen uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), systemProbeTimeout)
 		defer cancel()
-		return systemProbeMsg{systemID: systemID, gen: gen, probe: probeProvider(ctx, provider)}
+		return systemProbeMsg{systemID: system.ID, gen: gen, probe: probeProvider(ctx, system, provider)}
 	}
 }
 
@@ -122,7 +122,7 @@ func factoryProbeCmd(system config.System, factory providerFactory, gen uint64) 
 			return systemProbeMsg{systemID: system.ID, gen: gen, probe: systemProbe{state: systemProbeDown, note: friendlyDockerError(err)}}
 		}
 		defer provider.Close()
-		return systemProbeMsg{systemID: system.ID, gen: gen, probe: probeProvider(ctx, provider)}
+		return systemProbeMsg{systemID: system.ID, gen: gen, probe: probeProvider(ctx, system, provider)}
 	}
 }
 
@@ -139,7 +139,7 @@ func (m *Model) startSystemProbes() tea.Cmd {
 		switch {
 		case system.ID == m.activeSystem && m.provider != nil:
 			probes[system.ID] = systemProbe{state: systemProbeChecking}
-			cmds = append(cmds, activeProbeCmd(system.ID, m.provider, gen))
+			cmds = append(cmds, activeProbeCmd(system, m.provider, gen))
 		case demo || m.providerFor == nil:
 			probes[system.ID] = systemProbe{state: systemProbeSkipped, note: "not checked"}
 		case system.Kind == "ssh" && system.SSHAuth == "password":

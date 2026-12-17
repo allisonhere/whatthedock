@@ -47,6 +47,12 @@ socket, for example `/run/user/1000/podman/podman.sock` (check with
 must be enabled on the remote host as above, and the remote user needs
 `loginctl enable-linger` so the user socket survives logout.
 
+SSH login uses your `ssh` client and `~/.ssh/config` (with **Auth** set to
+`config/agent`), so a `Host` entry's `IdentityFile`, `User` and `Port` apply.
+If the tunnel comes up but the remote socket refuses the connection, test the
+system with `t` in Systems: it looks on the host for Docker and Podman sockets
+and names the one to set as **Remote socket**.
+
 ## Compose
 
 Compose features run the `docker compose` CLI (v2) against the Podman

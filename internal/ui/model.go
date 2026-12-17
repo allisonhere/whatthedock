@@ -4389,7 +4389,7 @@ func (m Model) providerTestCmd(system config.System) tea.Cmd {
 			return systemTestMsg{system: system, err: errors.New("system provider is unavailable")}
 		}
 		defer provider.Close()
-		return systemTestMsg{system: system, err: provider.Ping(ctx)}
+		return systemTestMsg{system: system, err: explainRefusedTunnel(ctx, system, provider.Ping(ctx))}
 	}
 }
 
@@ -6936,6 +6936,10 @@ func friendlyDockerError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "Docker operation timed out"
 	}
+	var socketErr *remoteSocketError
+	if errors.As(err, &socketErr) {
+		return "the SSH tunnel is up but " + socketErr.message()
+	}
 	text := err.Error()
 	switch {
 	case strings.Contains(text, "permission denied"):
@@ -6955,9 +6959,10 @@ func friendlyDockerError(err error) string {
 		return "a bind-mount source doesn't exist on this host — create it, or redirect it to a placeholder"
 	case strings.Contains(text, "connection reset by peer") && strings.Contains(text, ".sock"):
 		// An SSH tunnel's local socket accepted the connection, then the far
-		// end refused to open the remote Docker socket (typically the remote
-		// user isn't in the docker group) and ssh dropped it.
-		return "the SSH tunnel is up but the remote Docker socket refused the connection; check the remote user can use Docker (for example, is in the docker group)"
+		// end refused to open the remote socket (it doesn't exist — a Podman
+		// host left on the Docker default — or the remote user can't open
+		// it) and ssh dropped it.
+		return "the SSH tunnel is up but the remote socket refused the connection; check the system's Remote socket is the remote Docker or Podman socket (rootless Podman: /run/user/<uid>/podman/podman.sock) and the remote user can use it (for Docker, is in the docker group)"
 	case strings.Contains(text, "toomanyrequests"), strings.Contains(text, "pull rate limit"):
 		// Docker Hub throttles anonymous (and free-account) pulls per IP.
 		return "Docker Hub's pull rate limit was reached — save a docker.io login (Curate Docker images → p → type an image → Ctrl+L) or wait a few hours; " + strings.TrimSpace(text)

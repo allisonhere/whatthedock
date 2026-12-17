@@ -40,6 +40,12 @@ only re-cut a build are folded into the nearest entry.
   about new critical (or high) findings once each.
 
 ### Fixed
+- An SSH system whose remote socket refused the connection blamed the
+  `docker` group even when the host runs Podman and **Remote socket** was still
+  `/var/run/docker.sock`. The message now names the Remote socket setting and
+  the rootless Podman path, and testing the system (`t`) or the Systems
+  overview looks on the host and names the Docker or Podman socket to use, or
+  says the configured one exists but can't be opened or has nothing behind it.
 - Security updates: WhatTheDock now requires Go 1.26.12, which fixes known
   vulnerabilities in Go's standard library, and updates its SSH library, where
   a misbehaving server could hang a connection, and its OpenTelemetry

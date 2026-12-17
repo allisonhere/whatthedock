@@ -171,7 +171,7 @@ func TestProbeProviderReportsDownWithReason(t *testing.T) {
 	provider := newFakeProvider()
 	provider.pingErr = errors.New("no route to host")
 
-	probe := probeProvider(context.Background(), provider)
+	probe := probeProvider(context.Background(), config.System{}, provider)
 	if probe.state != systemProbeDown || !strings.Contains(probe.note, "no route to host") {
 		t.Fatalf("probe = %+v, want down with ping error", probe)
 	}
@@ -194,7 +194,7 @@ func TestProbeProviderCollectsCountsAndEngineInfo(t *testing.T) {
 	}, time.Now())
 	info := domain.EngineInfo{Version: "28.5.2", Images: 9, CPUs: 4, MemTotal: 8 << 30}
 
-	probe := probeProvider(context.Background(), engineInfoFakeProvider{fakeProvider: inner, info: info})
+	probe := probeProvider(context.Background(), config.System{}, engineInfoFakeProvider{fakeProvider: inner, info: info})
 	if probe.state != systemProbeUp || !probe.countsKnown {
 		t.Fatalf("probe = %+v, want up with counts", probe)
 	}
