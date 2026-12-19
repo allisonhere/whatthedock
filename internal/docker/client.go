@@ -180,11 +180,15 @@ func (p *LocalProvider) ContainerStats(ctx context.Context, id domain.ResourceID
 		return domain.ContainerStats{}, err
 	}
 	defer reader.Body.Close()
-	var stats container.StatsResponse
-	if err := json.NewDecoder(reader.Body).Decode(&stats); err != nil {
+	body, err := io.ReadAll(reader.Body)
+	if err != nil {
 		return domain.ContainerStats{}, err
 	}
-	p.primeCPU(id.ID, &stats, time.Now())
+	var stats container.StatsResponse
+	if err := json.Unmarshal(body, &stats); err != nil {
+		return domain.ContainerStats{}, err
+	}
+	p.primeCPU(id.ID, &stats, time.Now(), isPodmanStats(body))
 	return FromStats(p.host.ID, id.ID, stats), nil
 }
 
@@ -201,7 +205,19 @@ const cpuSampleTTL = time.Minute
 
 type cpuSample struct {
 	total, system uint64
-	at            time.Time
+	read          time.Time // the daemon's clock
+	at            time.Time // ours
+}
+
+// isPodmanStats reports whether a stats response came from Podman, which adds
+// a "cpu" percentage to cpu_stats that Docker's API doesn't have.
+func isPodmanStats(body []byte) bool {
+	var probe struct {
+		CPUStats struct {
+			CPU *float64 `json:"cpu"`
+		} `json:"cpu_stats"`
+	}
+	return json.Unmarshal(body, &probe) == nil && probe.CPUStats.CPU != nil
 }
 
 // primeCPU fills stats.PreCPUStats from the previous poll of the same
@@ -210,7 +226,12 @@ type cpuSample struct {
 // would divide the container's lifetime CPU time by the host's uptime — a
 // lifetime average that never reflects current load. The first poll of a
 // container has no baseline and reports 0 rather than that average.
-func (p *LocalProvider) primeCPU(id string, stats *container.StatsResponse, now time.Time) {
+//
+// With wallClock set, the system delta is the elapsed time between the two
+// reads times the CPU count instead of the daemon's system_cpu_usage. Podman
+// before 6.2 counts only busy time there on cgroup v2 (Docker includes idle),
+// so on a quiet host any container looked like it was using every core.
+func (p *LocalProvider) primeCPU(id string, stats *container.StatsResponse, now time.Time, wallClock bool) {
 	if stats.PreCPUStats.CPUUsage.TotalUsage != 0 || stats.PreCPUStats.SystemUsage != 0 {
 		return // the daemon already supplied a baseline
 	}
@@ -233,7 +254,15 @@ func (p *LocalProvider) primeCPU(id string, stats *container.StatsResponse, now 
 		stats.PreCPUStats.SystemUsage = stats.CPUStats.SystemUsage
 	}
 	if !ok || now.Sub(prev.at) >= minCPUSampleGap {
-		p.cpuPrev[id] = cpuSample{total: stats.CPUStats.CPUUsage.TotalUsage, system: stats.CPUStats.SystemUsage, at: now}
+		p.cpuPrev[id] = cpuSample{total: stats.CPUStats.CPUUsage.TotalUsage, system: stats.CPUStats.SystemUsage, read: stats.Read, at: now}
+	}
+	if wallClock {
+		elapsed := time.Duration(0)
+		if ok {
+			elapsed = max(0, stats.Read.Sub(prev.read))
+		}
+		stats.PreCPUStats.SystemUsage = 0
+		stats.CPUStats.SystemUsage = uint64(elapsed) * uint64(onlineCPUs(*stats))
 	}
 }
 

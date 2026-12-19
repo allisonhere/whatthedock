@@ -40,6 +40,10 @@ only re-cut a build are folded into the nearest entry.
   about new critical (or high) findings once each.
 
 ### Fixed
+- CPU usage on Podman older than 6.2 with cgroup v2 was far too high, up to
+  every core at 100% for a nearly idle container, because those versions leave
+  idle time out of the host CPU counter. Podman containers are now measured
+  against elapsed time.
 - An SSH system whose remote socket refused the connection blamed the
   `docker` group even when the host runs Podman and **Remote socket** was still
   `/var/run/docker.sock`. The message now names the Remote socket setting and
