@@ -2081,14 +2081,17 @@ func TestReadLogLinesUnblocksWhenDoneCloses(t *testing.T) {
 	pr, pw := io.Pipe()
 	lines := make(chan string) // unbuffered: nothing drains it
 	done := make(chan struct{})
-	cancelled := make(chan struct{})
-	go readLogLines(pr, lines, func() { close(cancelled) }, done)
+	exited := make(chan struct{})
+	go func() {
+		readLogLines(pr, lines, done)
+		close(exited)
+	}()
 
 	go func() { _, _ = pw.Write([]byte("hello\n")) }()
 	close(done)
 
 	select {
-	case <-cancelled:
+	case <-exited:
 	case <-time.After(2 * time.Second):
 		t.Fatal("readLogLines did not exit after done closed while its output was full")
 	}
@@ -4267,7 +4270,7 @@ func TestHandleReplicateKeyStandaloneUsesCreateBeforeRemoveSequence(t *testing.T
 	model.selected.Env = []string{"GF_AUTH=none"}
 	model.selected.RestartPolicy = "unless-stopped"
 	model.provider.(*fakeProvider).containers[oldID.ID] = *model.selected
-	model.overlay = overlayReplicate
+	model.openReplicate()
 
 	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	model = updated.(Model)
@@ -4343,7 +4346,7 @@ func TestHandleReplicateKeyStandaloneUsesCreateBeforeRemoveSequence(t *testing.T
 func TestHandleReplicateKeyStandaloneDoesNotRemoveWhenPullFails(t *testing.T) {
 	model := modelSelectingStandalone("grafana", "grafana/grafana:latest")
 	model.provider.(*fakeProvider).pullErr = errors.New("registry unreachable")
-	model.overlay = overlayReplicate
+	model.openReplicate()
 
 	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	model = updated.(Model)
@@ -4365,7 +4368,7 @@ func TestHandleReplicateKeyStandaloneDoesNotRemoveWhenReplacementCreateFails(t *
 	model := modelSelectingStandalone("grafana", "grafana/grafana:latest")
 	oldID := model.selected.ID
 	model.provider.(*fakeProvider).createErr = errors.New("port is already allocated")
-	model.overlay = overlayReplicate
+	model.openReplicate()
 
 	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	model = updated.(Model)
@@ -4391,7 +4394,7 @@ func TestHandleReplicateKeyKeepsWorkingReplacementIfOriginalCleanupFails(t *test
 	oldID := model.selected.ID
 	provider := model.provider.(*fakeProvider)
 	provider.removeErr = errors.New("container is in use")
-	model.overlay = overlayReplicate
+	model.openReplicate()
 
 	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	done := runCmd(t, cmd).(actionDoneMsg)
@@ -4412,7 +4415,7 @@ func TestHandleReplicateKeyCleansUpReplacementIfOriginalRenameFails(t *testing.T
 	oldID := model.selected.ID
 	provider := model.provider.(*fakeProvider)
 	provider.renameErr = errors.New("container name already in use")
-	model.overlay = overlayReplicate
+	model.openReplicate()
 
 	_, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	done := runCmd(t, cmd).(actionDoneMsg)
@@ -4484,7 +4487,7 @@ func TestHandleDeleteKeyEscCancels(t *testing.T) {
 
 func TestHandleReplicateKeyEscCancels(t *testing.T) {
 	model := testModelWithSelectedContainer()
-	model.overlay = overlayReplicate
+	model.openReplicate()
 
 	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	model = updated.(Model)
@@ -6496,14 +6499,14 @@ func TestAIProviderSettingsRoundTrip(t *testing.T) {
 		var s appSettings
 		s.AIProvider = provider
 		s.AIModel = "some-model"
-		s.AIAPIKey = "sk-test-secret"
 		s.AIBaseURL = "http://localhost:11434/v1"
+		s.setAIKey("sk-test-secret")
 		var restored appSettings
 		restored.applyPersisted(s.persisted())
 		if restored.AIProvider != provider {
 			t.Fatalf("provider %v: round-tripped to %v", provider, restored.AIProvider)
 		}
-		if restored.AIModel != s.AIModel || restored.AIAPIKey != s.AIAPIKey || restored.AIBaseURL != s.AIBaseURL {
+		if restored.AIModel != s.AIModel || restored.storedAIKey() != "sk-test-secret" || restored.AIBaseURL != s.AIBaseURL {
 			t.Fatalf("provider %v: fields = %#v, want %#v", provider, restored, s)
 		}
 	}
@@ -6630,7 +6633,7 @@ func TestSettingsTextEditRoundTrip(t *testing.T) {
 func TestSettingsAPIKeyRowIsMaskedNotPlaintext(t *testing.T) {
 	model := testModel()
 	model.width, model.height = 100, 45
-	model.settings.AIAPIKey = "sk-super-secret-value"
+	model.settings.setAIKey("sk-super-secret-value")
 	model.openSettingsOverlay()
 	focusSettingsRow(&model, "AI API key")
 

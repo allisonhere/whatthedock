@@ -31,12 +31,12 @@ func (m Model) openNetworkCuration() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) loadNetworksCmd() tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		networks, err := provider.Networks(ctx)
-		return networkListMsg{networks: networks, err: err}
+		return networkListMsg{epoch: epoch, networks: networks, err: err}
 	}
 }
 
@@ -71,11 +71,11 @@ func (m Model) selectedNetworkRefs() []string {
 }
 
 func (m Model) removeNetworksCmd(refs []string) tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		result := networkRemoveDoneMsg{}
+		result := networkRemoveDoneMsg{epoch: epoch}
 		for _, ref := range refs {
 			if err := provider.RemoveNetwork(ctx, ref); err != nil {
 				result.failures = append(result.failures, shortNetworkRef(ref)+": "+friendlyDockerError(err))
@@ -114,11 +114,11 @@ func buildNetworkSpec(name, subnet, gateway string) (app.NetworkSpec, error) {
 }
 
 func (m Model) createNetworkCmd(spec app.NetworkSpec) tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return networkCreateDoneMsg{name: spec.Name, err: provider.CreateNetwork(ctx, spec)}
+		return networkCreateDoneMsg{epoch: epoch, name: spec.Name, err: provider.CreateNetwork(ctx, spec)}
 	}
 }
 

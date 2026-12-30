@@ -43,7 +43,7 @@ func TestWriteWatchServiceUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit := string(data)
-	for _, want := range []string{`ExecStart="/opt/my apps/whatthedock" watch`, "Restart=on-failure", "WantedBy=default.target"} {
+	for _, want := range []string{`ExecStart="/opt/my apps/whatthedock" watch`, "Restart=on-failure", "WantedBy=default.target", "KillMode=mixed\n", "TimeoutStopSec=1800\n"} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("unit lacks %q:\n%s", want, unit)
 		}

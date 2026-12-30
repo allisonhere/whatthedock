@@ -292,7 +292,10 @@ func promoteComposeLayer(ctx context.Context, system config.System, stage, file 
 }
 
 func deleteLayeredComposeService(ctx context.Context, spec composeCreateSpec) error {
-	spec = withExistingOverrideOnly(ctx, spec)
+	spec, err := withExistingOverrideOnly(ctx, spec)
+	if err != nil {
+		return err
+	}
 	files := spec.files()
 	stagedFiles := slices.Clone(files)
 	type layerChange struct {

@@ -10,8 +10,10 @@ package files
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"strings"
 	"time"
 )
@@ -172,6 +174,9 @@ type FS interface {
 	Parent(p string) string
 	Base(p string) string
 	Clean(p string) string
+	// RealPath resolves every symlink in p, which must exist, so two paths
+	// to the same directory compare equal.
+	RealPath(ctx context.Context, p string) (string, error)
 
 	List(ctx context.Context, dir string) (Listing, error)
 	// Stat reports one path without following a final symlink. A missing
@@ -183,7 +188,8 @@ type FS interface {
 	// CreateFile creates an empty file; ErrExists if p is already there.
 	CreateFile(ctx context.Context, p string) error
 	// Rename moves from to to within this filesystem; ErrExists if to is
-	// already there.
+	// already there. If it fails and to exists, to may hold the only
+	// complete copy (a move across devices copies, then deletes).
 	Rename(ctx context.Context, from, to string) error
 	// Remove deletes p, recursively for a directory.
 	Remove(ctx context.Context, p string) error
@@ -221,6 +227,53 @@ func IsNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 func Exists(ctx context.Context, f FS, p string) bool {
 	_, err := f.Stat(ctx, p)
 	return err == nil || !IsNotExist(err)
+}
+
+// Within reports whether p is dir or somewhere under it. Paths are compared
+// as given; use RealPath first when they may go through symlinks.
+func Within(f FS, p, dir string) bool {
+	for {
+		if p == dir {
+			return true
+		}
+		parent := f.Parent(p)
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
+}
+
+// maxLinkHops matches Linux's limit on symlinks followed in one path.
+const maxLinkHops = 40
+
+// resolveSlash resolves the symlinks in a slash-separated path through
+// stat, for the sides that have no realpath of their own.
+func resolveSlash(p string, stat func(string) (Entry, error)) (string, error) {
+	resolved, rest, hops := "/", strings.TrimPrefix(cleanSlash(p), "/"), 0
+	for rest != "" {
+		var part string
+		part, rest, _ = strings.Cut(rest, "/")
+		next := path.Join(resolved, part)
+		entry, err := stat(next)
+		if err != nil {
+			return "", err
+		}
+		if entry.Kind != KindSymlink {
+			resolved = next
+			continue
+		}
+		if hops++; hops > maxLinkHops {
+			return "", fmt.Errorf("%s: too many symbolic links", p)
+		}
+		target := entry.LinkTarget
+		if !strings.HasPrefix(target, "/") {
+			target = path.Join(resolved, target)
+		}
+		// The target can go through links itself, so start over from /.
+		resolved, rest = "/", strings.TrimPrefix(path.Join(cleanSlash(target), rest), "/")
+	}
+	return resolved, nil
 }
 
 // KeepBothName returns a name based on name that doesn't exist in dir, for

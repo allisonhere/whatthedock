@@ -13,6 +13,7 @@ import (
 
 	"github.com/allisonhere/whatthedock/internal/ai"
 	"github.com/allisonhere/whatthedock/internal/app"
+	"github.com/allisonhere/whatthedock/internal/config"
 	"github.com/allisonhere/whatthedock/internal/domain"
 )
 
@@ -125,7 +126,7 @@ func truncateRunes(s string, n int) string {
 // actually work.
 func (m Model) aiConfig() (ai.Config, error) {
 	provider := m.settings.AIProvider
-	apiKey := m.settings.AIAPIKey
+	apiKey := m.settings.storedAIKey()
 	if envVar := aiEnvVarFor(provider); envVar != "" {
 		if key := strings.TrimSpace(os.Getenv(envVar)); key != "" {
 			apiKey = key
@@ -147,6 +148,42 @@ func (m Model) aiConfig() (ai.Config, error) {
 		return ai.Config{}, fmt.Errorf("no AI provider configured — set an API key in Settings or export %s", aiEnvVarFor(provider))
 	}
 	return cfg, nil
+}
+
+// aiKeyScope is where a key entered under these settings may be sent.
+func (s appSettings) aiKeyScope() string {
+	return config.AIKeyScope(s.AIProvider.String(), s.AIBaseURL)
+}
+
+// storedAIKey is the saved API key, or empty when it was saved for a
+// different provider or custom host than the one now selected.
+func (s appSettings) storedAIKey() string {
+	if s.AIKeyScope != s.aiKeyScope() {
+		return ""
+	}
+	return s.AIAPIKey
+}
+
+// setAIKey stores value for the selected provider. Committing the field
+// unchanged keeps a key held for another provider.
+func (s *appSettings) setAIKey(value string) {
+	if value == s.storedAIKey() {
+		return
+	}
+	s.AIAPIKey, s.AIKeyScope = value, s.aiKeyScope()
+	if value == "" {
+		s.AIKeyScope = ""
+	}
+}
+
+// setAIBaseURL changes the custom endpoint. The API key row comes before the
+// base URL row, so a key typed while there was no usable URL belongs to the
+// first one entered.
+func (s *appSettings) setAIBaseURL(value string) {
+	s.AIBaseURL = value
+	if s.AIKeyScope == config.AIKeyScope(aiProviderCustom.String(), "") {
+		s.AIKeyScope = s.aiKeyScope()
+	}
 }
 
 // aiEnvVarFor is the standard API key env var aiConfig checks before a

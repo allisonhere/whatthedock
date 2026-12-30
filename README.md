@@ -17,8 +17,7 @@
 > [![NEW: Vulnerability scanning](https://img.shields.io/badge/NEW-Vulnerability%20scanning-e5484d?style=for-the-badge)](#vulnerabilities)
 > **See what's vulnerable before it bites.** Press `V` to scan a container's
 > image with [Trivy](https://trivy.dev), right on this machine, and see what's
-> critical, what has a fix, and whether an update fixes it. It's on `main`
-> now and ships in the next release.
+> critical, what has a fix, and whether an update fixes it. New since v0.1.42.
 > [See how it works →](#vulnerabilities)
 
 **A fast, keyboard-driven terminal app for Docker and Podman.** See every
@@ -117,8 +116,10 @@ yay -S whatthedock-bin                   # Arch Linux (AUR)
 brew install allisonhere/tap/whatthedock # Homebrew (macOS and Linux)
 ```
 
-The installer downloads the latest release binary, checks that it runs, and
-puts it in `/usr/local/bin`. If that is not writable, it uses `~/.local/bin`.
+The installer downloads the latest release binary, verifies it, checks that it
+runs, and only then puts it in `/usr/local/bin`. If that is not writable, it uses
+`~/.local/bin`. It checks the release signature with OpenSSL 3 or later, and the
+published checksum otherwise.
 Set `INSTALL_DIR` if you want another location.
 
 On Linux it also adds the app icon and a launcher entry (`WhatTheDock` in your
@@ -282,7 +283,8 @@ Writing to a Compose file is treated as something you may want to undo:
   a generated preview.
 - Only the fields you actually changed are merged in. Keys the form doesn't
   manage (`build`, `container_name`, `network_mode`, depends-on, comments, ...)
-  are left untouched.
+  are left untouched. An environment variable without a value, inherited from
+  the host, is shown as just its name.
 - `Restore last compose backup` (from `Ctrl+K`) puts the newest backup back,
   snapshotting the current file first so the restore is itself reversible. Run
   `u` (Replicate) afterwards to bring the running service up to match. Works on
@@ -512,7 +514,9 @@ To add one: install Docker on the remote host and confirm your user can reach
 its socket there (`ssh user@host docker ps`), then give the system a name and
 the SSH host (either `user@host` or a host alias from `~/.ssh/config`).
 WhatTheDock opens a local unix socket and forwards the remote Docker socket
-over SSH, so nothing Docker-related needs to listen on the network. Key-based
+over SSH, so nothing Docker-related needs to listen on the network. By default
+the local socket is in a private `whatthedock/tunnels` folder in
+`$XDG_RUNTIME_DIR`, or in your cache folder. Key-based
 auth (or an agent) is the smoothest choice; if you use a password, the
 `keychain` mode keeps it in the OS keychain rather than `settings.json`.
 
@@ -555,9 +559,10 @@ travel through the same Docker connection.
 
 When a name is already taken at the destination you choose **replace**, **keep
 both** (the copy is named `name copy.ext`) or **skip**; Shift applies the choice
-to every remaining conflict. Replace deletes the existing item first, so a
-folder is replaced rather than merged; on a container that can't delete, the
-copy is written over it instead (files overwritten, folders merged). Long
+to every remaining conflict. Replace removes the existing item once the new copy
+is complete, so there must be room for both, and a folder is replaced rather
+than merged; on a container that can't delete, the copy is written over it
+instead (files overwritten, folders merged). Long
 transfers show progress in the status bar and `Esc` cancels them.
 
 Editing a container file copies it to a temp file, opens your editor, and writes
@@ -730,8 +735,9 @@ Settings include:
 
 Press `Ctrl+S` to save.
 
-If you export a provider's normal API key environment variable, that wins over a
-stored key:
+A stored key is only used with the provider (for a custom provider, the host)
+it was entered for. If you export a provider's normal API key environment
+variable, that wins over a stored key:
 
 - `ANTHROPIC_API_KEY`
 - `OPENAI_API_KEY`

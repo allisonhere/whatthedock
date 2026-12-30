@@ -193,9 +193,14 @@ func (m Model) handleHostPowerConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // retryHostPowerWithPasswordCmd's doc comments for why this app
 // deliberately doesn't try to classify *why* it failed via sudo's error
 // text before deciding whether to prompt.
+//
+// system is the host the user confirmed: the retry must run there and
+// nowhere else, whatever system is active by then.
 type hostPowerNeedsPasswordMsg struct {
-	kind hostPowerKind
-	err  error
+	epoch  uint64
+	system config.System
+	kind   hostPowerKind
+	err    error
 }
 
 // startHostPower gracefully stops every running container on the host,
@@ -213,7 +218,7 @@ type hostPowerNeedsPasswordMsg struct {
 // password overlay (handleHostPowerPasswordKey) is how the user finishes
 // authenticating instead.
 func (m Model) startHostPower(kind hostPowerKind) (tea.Model, tea.Cmd) {
-	system := m.activeSystemConfig()
+	system, epoch := m.activeSystemConfig(), m.systemEpoch
 	host := m.provider.Host()
 	running := runningContainers(m.snapshot)
 	provider := m.provider
@@ -240,7 +245,7 @@ func (m Model) startHostPower(kind hostPowerKind) (tea.Model, tea.Cmd) {
 		}
 		sendActionProgress(progress, kind.verb()+" "+host.Name+"…")
 		if err := hostPowerRun(ctx, system, kind, ""); err != nil {
-			return hostPowerNeedsPasswordMsg{kind: kind, err: err}
+			return hostPowerNeedsPasswordMsg{epoch: epoch, system: system, kind: kind, err: err}
 		}
 		return actionDoneMsg{label: label, err: nil, skipRefresh: true}
 	}
@@ -255,14 +260,14 @@ func (m Model) startHostPower(kind hostPowerKind) (tea.Model, tea.Cmd) {
 // retryable indefinitely, Esc always available, the same way a real
 // terminal sudo prompt keeps asking until you succeed or give up.
 func (m Model) retryHostPowerWithPasswordCmd(kind hostPowerKind, password string) tea.Cmd {
-	system := m.activeSystemConfig()
+	system, epoch := m.hostPowerSystem, m.systemEpoch
 	label := kind.label()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		err := hostPowerRun(ctx, system, kind, password)
 		if err != nil {
-			return hostPowerNeedsPasswordMsg{kind: kind, err: err}
+			return hostPowerNeedsPasswordMsg{epoch: epoch, system: system, kind: kind, err: err}
 		}
 		return actionDoneMsg{label: label, err: nil, skipRefresh: true}
 	}

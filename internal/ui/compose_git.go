@@ -88,19 +88,20 @@ func findComposeFiles(dir string) ([]string, error) {
 }
 
 func (m Model) cloneComposeGitRepoCmd(url string) tea.Cmd {
+	origin := m.curatorOrigin()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		dir, err := cloneGitRepoShallow(ctx, url)
 		if err != nil {
-			return composeGitCloneMsg{err: err}
+			return composeGitCloneMsg{origin: origin, err: err}
 		}
 		files, err := findComposeFiles(dir)
 		if err != nil {
 			os.RemoveAll(dir)
-			return composeGitCloneMsg{err: err}
+			return composeGitCloneMsg{origin: origin, err: err}
 		}
-		return composeGitCloneMsg{dir: dir, files: files, url: url}
+		return composeGitCloneMsg{origin: origin, dir: dir, files: files, url: url}
 	}
 }
 
@@ -109,17 +110,17 @@ func (m Model) cloneComposeGitRepoCmd(url string) tea.Cmd {
 // imports it into the Compose catalog, removing the temp clone afterwards. The
 // entry remembers url and the file's path so it can be refreshed from Git later.
 func (m Model) importGitComposeFileCmd(dir, source, url string) tea.Cmd {
-	catalogDir := m.catalogDir
+	catalogDir, origin := m.catalogDir, m.curatorOrigin()
 	return func() tea.Msg {
 		defer os.RemoveAll(dir)
 		content, err := readCloneFile(dir, source)
 		if err != nil {
-			return composeCatalogImportMsg{err: err}
+			return composeCatalogImportMsg{origin: origin, err: err}
 		}
 		if err := lintComposeYAML(string(content)); err != nil {
-			return composeCatalogImportMsg{err: err}
+			return composeCatalogImportMsg{origin: origin, err: err}
 		}
-		entry, err := createComposeCatalogDraft(catalogDir, composeCatalogImportName(source), source, composeCatalogFileName(source, 0), string(content))
+		entry, err := createComposeCatalogDraft(catalogDir, composeCatalogImportName(source), "", source, composeCatalogFileName(source, 0), string(content))
 		if err == nil && url != "" {
 			// Best effort: the draft exists either way; without this it just
 			// can't be refreshed from Git later.
@@ -127,7 +128,7 @@ func (m Model) importGitComposeFileCmd(dir, source, url string) tea.Cmd {
 				entry.GitURL, entry.GitFile = url, source
 			}
 		}
-		return composeCatalogImportMsg{entry: entry, err: err}
+		return composeCatalogImportMsg{origin: origin, entry: entry, err: err}
 	}
 }
 
@@ -206,6 +207,15 @@ func (m Model) handleComposeCuratorGitPickKey(msg tea.KeyMsg) (tea.Model, tea.Cm
 }
 
 func (m Model) handleComposeGitCloneMsg(msg composeGitCloneMsg) (tea.Model, tea.Cmd) {
+	if !m.curatorStillAt(msg.origin) {
+		if msg.err != nil {
+			m.reportLateCuratorResult(msg.err.Error(), true)
+			return m, nil
+		}
+		os.RemoveAll(msg.dir) // nobody is left to pick a file from it
+		m.reportLateCuratorResult("cloned "+msg.url+" too late to use; press G to clone it again", false)
+		return m, nil
+	}
 	if msg.err != nil {
 		m.composeCuratorErr = msg.err.Error()
 		m.composeCuratorMode = composeCuratorList
@@ -269,6 +279,7 @@ type gitUpdate struct {
 }
 
 type composeGitUpdateMsg struct {
+	origin  curatorOrigin
 	entry   catalog.Entry
 	content string
 	err     error
@@ -288,33 +299,48 @@ func (m Model) startComposeGitUpdate() (tea.Model, tea.Cmd) {
 	}
 	m.composeCuratorErr = ""
 	m.composeCuratorMessage = "checking " + entry.GitURL + "…"
-	return m, gitUpdateCheckCmd(entry)
+	return m, gitUpdateCheckCmd(entry, m.curatorOrigin())
 }
 
-func gitUpdateCheckCmd(entry catalog.Entry) tea.Cmd {
+func gitUpdateCheckCmd(entry catalog.Entry, origin curatorOrigin) tea.Cmd {
 	return func() tea.Msg {
-		if !filepath.IsLocal(entry.GitFile) {
-			return composeGitUpdateMsg{entry: entry, err: fmt.Errorf("unsafe file path %q recorded for this entry", entry.GitFile)}
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		dir, err := cloneGitRepoShallow(ctx, entry.GitURL)
-		if err != nil {
-			return composeGitUpdateMsg{entry: entry, err: err}
-		}
-		defer os.RemoveAll(dir)
-		data, err := readCloneFile(dir, entry.GitFile)
-		if err != nil {
-			return composeGitUpdateMsg{entry: entry, err: fmt.Errorf("%s is no longer in %s", entry.GitFile, entry.GitURL)}
-		}
-		if err := lintComposeYAML(string(data)); err != nil {
-			return composeGitUpdateMsg{entry: entry, err: err}
-		}
-		return composeGitUpdateMsg{entry: entry, content: string(data)}
+		content, err := fetchGitUpdate(entry)
+		return composeGitUpdateMsg{origin: origin, entry: entry, content: content, err: err}
 	}
 }
 
+func fetchGitUpdate(entry catalog.Entry) (string, error) {
+	if !filepath.IsLocal(entry.GitFile) {
+		return "", fmt.Errorf("unsafe file path %q recorded for this entry", entry.GitFile)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	dir, err := cloneGitRepoShallow(ctx, entry.GitURL)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	data, err := readCloneFile(dir, entry.GitFile)
+	if err != nil {
+		return "", fmt.Errorf("%s is no longer in %s", entry.GitFile, entry.GitURL)
+	}
+	if err := lintComposeYAML(string(data)); err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
 func (m Model) handleComposeGitUpdateMsg(msg composeGitUpdateMsg) (tea.Model, tea.Cmd) {
+	if !m.curatorStillAt(msg.origin) {
+		// The user moved on, maybe to an editor with unsaved changes. Say the
+		// check finished and leave the screen alone.
+		text := "Git check for " + msg.entry.Name + " finished; press U on it to review"
+		if msg.err != nil {
+			text = "Git check for " + msg.entry.Name + " failed: " + msg.err.Error()
+		}
+		m.reportLateCuratorResult(text, msg.err != nil)
+		return m, nil
+	}
 	m.composeCuratorMessage = ""
 	if msg.err != nil {
 		m.composeCuratorErr = msg.err.Error()

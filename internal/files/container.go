@@ -98,6 +98,12 @@ func (c *ContainerFS) Clean(p string) string {
 	return cleanSlash(p)
 }
 
+// RealPath stats each component through the API, so it works without any
+// tools in the container.
+func (c *ContainerFS) RealPath(ctx context.Context, p string) (string, error) {
+	return resolveSlash(p, func(p string) (Entry, error) { return c.Stat(ctx, p) })
+}
+
 func cleanSlash(p string) string { return path.Clean("/" + strings.TrimPrefix(p, "/")) }
 
 // toolsNeeded are the commands the browser runs in a container.

@@ -83,6 +83,18 @@ type createDraft struct {
 	composeStackEdit bool
 	layersLoading    bool
 	layersError      string
+
+	// State of a changed Compose file path (see changeComposeFile).
+	// composeFilePending is a typed path nobody has looked at yet, and
+	// composeFileReload says its content must be loaded too.
+	// composeFileLoading and overrideChecking are reads still in flight for
+	// the new path; confirming waits for both.
+	composeFilePending bool
+	composeFileReload  bool
+	composeFileLoading bool
+	overrideChecking   bool
+	composeFileError   string
+
 	// Networks is a comma-joined list of destination network names, editable
 	// only on a paste draft (see visibleCreateFields) — a plain standalone
 	// create has no field for it at all; every other field a yanked
@@ -273,6 +285,10 @@ type composeCreateSpec struct {
 	// the loaded baseline. The base-file merge applies only these, so
 	// untouched (or never-prefilled) fields in the base file are preserved.
 	ChangedFields composeFieldSet
+	// LoadedEnvironment is the environment the form was loaded with, so the
+	// merge applies only the variables the user touched. Nil means unknown:
+	// Content's environment is then the complete list.
+	LoadedEnvironment []string
 	// FoldOverride is set when the draft was loaded from an existing override
 	// of a service the base file also defines. Applying it folds the
 	// override's fields into the base (see foldOverrideIntoBase) and keeps
@@ -331,24 +347,125 @@ func (m *Model) checkComposeOverrideCmd() tea.Cmd {
 	if system.Kind == "demo" {
 		return nil
 	}
-	if system.Kind == "ssh" {
-		return checkRemoteOverrideCmd(system, m.createDraft.ComposeFile, m.createDraft.Service)
-	}
 	m.createDraft.BaseFileMissing = false
+	if system.Kind == "ssh" {
+		return checkRemoteOverrideCmd(system, m.createDraft.ComposeFile, m.createDraft.Service, m.systemEpoch)
+	}
 	if strings.TrimSpace(m.createDraft.ComposeFile) != "" {
 		if _, err := os.Stat(m.createDraft.ComposeFile); err != nil {
 			m.createDraft.BaseFileMissing = true
 		}
 	}
 	if content, ok := existingOverrideContent(m.createDraft.ComposeFile, m.createDraft.Service); ok {
-		m.createDraft.OverrideRaw = content
-		m.createDraft.OverrideRawSet = true
-		m.createDraft.OverrideLoaded = true
-		m.createDraft.OverrideRawBase = false
-		m.createDraft.loadFields(content)
-		m.status, m.statusErr = "loaded existing override for "+m.createDraft.Service, false
+		m.loadFoundOverride(content)
 	}
 	return nil
+}
+
+// loadFoundOverride loads the override that exists beside the draft's Compose
+// file. Fields the user already edited are kept, and so is YAML of their own.
+func (m *Model) loadFoundOverride(content string) {
+	d := &m.createDraft
+	if d.hasOwnYAML() {
+		return
+	}
+	d.OverrideRaw = content
+	d.OverrideRawSet = true
+	d.OverrideLoaded = true
+	d.OverrideRawBase = false
+	d.catalogLoaded = false
+	if !d.composeContentChanged() {
+		d.loadFields(content)
+		m.revalidateCreateField()
+	}
+	m.status, m.statusErr = "loaded existing override for "+d.Service, false
+}
+
+// hasOwnYAML reports whether the draft's YAML came from the user (the editor)
+// or the catalog. Unlike content read from ComposeFile, it stays with the
+// draft when the path changes.
+func (d createDraft) hasOwnYAML() bool {
+	return d.OverrideRawSet && (!d.OverrideLoaded || d.catalogLoaded)
+}
+
+// changeComposeFile points the draft at another Compose file and drops
+// everything that was read from the previous one. Keeping it would write the
+// first file's YAML over the second.
+func (m *Model) changeComposeFile(file string) {
+	d := &m.createDraft
+	if file == d.ComposeFile {
+		return
+	}
+	loaded := (d.OverrideRawSet && !d.hasOwnYAML()) || len(d.composeLayers) > 0
+	d.composeFileReload = d.composeFileReload || loaded || d.composeFileLoading || d.composeStackEdit
+	d.composeFileLoading, d.overrideChecking, d.composeFileError = false, false, ""
+	d.BaseFileMissing = false
+	m.clearComposeLayers()
+	d.ComposeFile = file
+	if !loaded || d.hasOwnYAML() {
+		return
+	}
+	d.OverrideRaw = ""
+	d.OverrideRawSet, d.OverrideLoaded, d.OverrideRawBase = false, false, false
+	// Fields the user didn't edit still hold the previous file's service.
+	blank := m.defaultCreateDraft()
+	if d.Editing && !d.composeStackEdit {
+		blank = m.selectionCreateDraft()
+	}
+	for _, field := range []struct {
+		value, loaded *string
+		blank         string
+	}{
+		{&d.Service, &d.baseline.Service, blank.Service},
+		{&d.Image, &d.baseline.Image, blank.Image},
+		{&d.Command, &d.baseline.Command, blank.Command},
+		{&d.Ports, &d.baseline.Ports, blank.Ports},
+		{&d.Mounts, &d.baseline.Mounts, blank.Mounts},
+		{&d.Env, &d.baseline.Env, blank.Env},
+		{&d.Restart, &d.baseline.Restart, blank.Restart},
+	} {
+		if *field.value == *field.loaded {
+			*field.value = field.blank
+		}
+		*field.loaded = field.blank
+	}
+}
+
+// composeFileChangedCmd reads what the draft needs to know about its new
+// Compose file: whether it exists, whether an override sits beside it and,
+// with load, its content. Confirming waits for the answers.
+func (m *Model) composeFileChangedCmd(load bool) tea.Cmd {
+	d := &m.createDraft
+	d.composeFilePending, d.composeFileReload = false, false
+	d.composeFileError = ""
+	if d.hasOwnYAML() {
+		m.setCreateNotice("kept this draft's YAML; confirming writes it to "+d.ComposeFile, false)
+	}
+	var loadCmd tea.Cmd
+	if load && !d.OverrideRawSet {
+		// Before the override check: this rebases the baseline, which lets
+		// an override found locally fill the form.
+		loadCmd = m.loadSelectedComposeFileCmd(d.ComposeFile)
+	}
+	checkCmd := m.checkComposeOverrideCmd()
+	if d.BaseFileMissing || d.OverrideRawSet {
+		loadCmd = nil
+	}
+	if d.BaseFileMissing && d.Editing && !d.OverrideRawSet {
+		m.backfillAdoptDraft(m.selectedContainer())
+	}
+	d.composeFileLoading = loadCmd != nil
+	d.overrideChecking = checkCmd != nil
+	return batchCreateCmds(checkCmd, loadCmd)
+}
+
+// checkTypedComposeFileCmd runs composeFileChangedCmd once for a path that was
+// typed, when the user leaves the field or confirms, not on every keystroke.
+func (m *Model) checkTypedComposeFileCmd() tea.Cmd {
+	if !m.createDraft.composeFilePending || m.createDraft.Mode != createModeCompose {
+		return nil
+	}
+	return m.composeFileChangedCmd(m.createDraft.composeFileReload)
 }
 
 // openCloneOverlay opens the create form prefilled from the selected
@@ -521,19 +638,26 @@ func siblingServiceCount(snapshot domain.Snapshot, project string) int {
 // resolveProjectComposeFiles reads the recorded layer order and includes
 // per-service overrides when containers record different file lists.
 func (m Model) resolveProjectComposeFiles(project string) []string {
+	for _, p := range m.snapshot.Projects {
+		if p.Name == project {
+			return projectComposeFiles(p)
+		}
+	}
+	return nil
+}
+
+// projectComposeFiles is every Compose file project's containers record, once
+// each, in the order Compose layered them: later files override earlier ones,
+// so the order matters.
+func projectComposeFiles(project domain.Project) []string {
 	var files []string
 	seen := map[string]bool{}
-	for _, p := range m.snapshot.Projects {
-		if p.Name != project {
-			continue
-		}
-		for _, svc := range p.Services {
-			for _, ctr := range svc.Containers {
-				for _, file := range splitComposeConfigFiles(ctr.Compose.ConfigFiles) {
-					if !seen[file] {
-						seen[file] = true
-						files = append(files, file)
-					}
+	for _, svc := range project.Services {
+		for _, ctr := range svc.Containers {
+			for _, file := range splitComposeConfigFiles(ctr.Compose.ConfigFiles) {
+				if !seen[file] {
+					seen[file] = true
+					files = append(files, file)
 				}
 			}
 		}
@@ -580,7 +704,7 @@ func (m *Model) openEditWholeStackOverlay(project string) tea.Cmd {
 	}
 	system := m.activeSystemConfig()
 	if system.Kind == "ssh" {
-		return checkStackFileCmd(system, project, composeFile)
+		return checkStackFileCmd(system, project, composeFile, m.systemEpoch)
 	}
 	content, err := os.ReadFile(composeFile)
 	if err != nil {
@@ -596,25 +720,23 @@ func (m *Model) openEditWholeStackOverlay(project string) tea.Cmd {
 
 // createStackFileCheckMsg carries the SSH round trip of loading a whole
 // project's base compose file (openEditWholeStackOverlay's remote path)
-// back into Update. project guards against applying a stale result if
-// the draft's target project changed (or the overlay closed) before the
-// round trip finished — same convention as createOverrideCheckMsg's
-// service guard.
+// back into Update. epoch, project and path guard against applying a stale
+// result if the host, the draft's target project or its Compose file changed
+// (or the overlay closed) before the round trip finished.
 type createStackFileCheckMsg struct {
+	epoch   uint64
 	project string
+	path    string
 	content string
 	err     error
 }
 
-func checkStackFileCmd(system config.System, project, composeFile string) tea.Cmd {
+func checkStackFileCmd(system config.System, project, composeFile string, epoch uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		output, err := sshRun(ctx, system, "cat "+systems.ShellQuote(composeFile), "")
-		if err != nil {
-			return createStackFileCheckMsg{project: project, err: err}
-		}
-		return createStackFileCheckMsg{project: project, content: string(output)}
+		return createStackFileCheckMsg{epoch: epoch, project: project, path: composeFile, content: string(output), err: err}
 	}
 }
 
@@ -624,6 +746,7 @@ func checkStackFileCmd(system config.System, project, composeFile string) tea.Cm
 // switch into whole-stack mode when the selected file itself defines multiple
 // services, and must not disturb the existing per-service override load path.
 type createSelectedComposeFileMsg struct {
+	epoch   uint64
 	path    string
 	content string
 	err     error
@@ -640,23 +763,73 @@ func (m *Model) loadSelectedComposeFileCmd(composeFile string) tea.Cmd {
 	// while any edit made after this point is detected against this baseline
 	// and preserved when the load lands.
 	m.createDraft.baseline = m.createDraft.editableValues()
-	system := m.activeSystemConfig()
+	system, epoch := m.activeSystemConfig(), m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if system.Kind == "ssh" {
 			output, err := sshRun(ctx, system, "cat "+systems.ShellQuote(composeFile), "")
 			if err != nil {
-				return createSelectedComposeFileMsg{path: composeFile, err: err}
+				return createSelectedComposeFileMsg{epoch: epoch, path: composeFile, err: err}
 			}
-			return createSelectedComposeFileMsg{path: composeFile, content: string(output)}
+			return createSelectedComposeFileMsg{epoch: epoch, path: composeFile, content: string(output)}
 		}
 		data, err := os.ReadFile(composeFile)
 		if err != nil {
-			return createSelectedComposeFileMsg{path: composeFile, err: err}
+			return createSelectedComposeFileMsg{epoch: epoch, path: composeFile, err: err}
 		}
-		return createSelectedComposeFileMsg{path: composeFile, content: string(data)}
+		return createSelectedComposeFileMsg{epoch: epoch, path: composeFile, content: string(data)}
 	}
+}
+
+func (m Model) handleSelectedComposeFileMsg(msg createSelectedComposeFileMsg) (tea.Model, tea.Cmd) {
+	d := &m.createDraft
+	if msg.epoch != m.systemEpoch || m.overlay != overlayCreate || strings.TrimSpace(d.ComposeFile) != msg.path {
+		return m, nil
+	}
+	awaited := d.composeFileLoading
+	d.composeFileLoading = false
+	if awaited && m.createNoticeErr {
+		m.clearCreateNotice() // "still loading"
+	}
+	if d.Mode != createModeCompose {
+		if awaited {
+			d.composeFilePending, d.composeFileReload = true, true // read it again on the way back
+		}
+		return m, nil
+	}
+	if msg.err != nil {
+		text := "loading " + msg.path + ": " + friendlyDockerError(msg.err)
+		if awaited {
+			d.composeFileError = text
+		}
+		m.status, m.statusErr = text, true
+		return m, nil
+	}
+	services := len(allOverrideServiceNames(msg.content))
+	if d.OverrideRawSet || services == 0 {
+		return m, nil
+	}
+	d.OverrideRaw = msg.content
+	d.OverrideRawSet = true
+	d.OverrideLoaded = true
+	d.OverrideRawBase = true
+	d.catalogLoaded = false
+	// Don't clobber fields the user already started editing with this
+	// (possibly slower, over SSH) load's version — see createDraft's
+	// baseline. The structural fields above are still recorded regardless,
+	// so the eventual save-back knows this is a real base-file-defined
+	// service either way.
+	if !d.composeContentChanged() {
+		d.loadFields(msg.content)
+		m.revalidateCreateField()
+	}
+	kind := "service"
+	if services > 1 {
+		kind = "stack"
+	}
+	m.status, m.statusErr = "loaded compose "+kind+" from "+filepath.Base(msg.path), false
+	return m, nil
 }
 
 // openCreateOverlayWithDraft sets the create-overlay state shared by a fresh
@@ -693,14 +866,52 @@ func existingOverrideContent(base, service string) (string, bool) {
 // draft's service changed (or the overlay closed) before the ssh round
 // trip finished.
 type createOverrideCheckMsg struct {
+	epoch           uint64
 	service         string
 	base            string
 	content         string
 	found           bool
 	baseFileMissing bool
+	err             error
 }
 
-func checkRemoteOverrideCmd(system config.System, base, service string) tea.Cmd {
+func (m Model) handleOverrideCheckMsg(msg createOverrideCheckMsg) (tea.Model, tea.Cmd) {
+	d := &m.createDraft
+	if msg.epoch != m.systemEpoch || m.overlay != overlayCreate || strings.TrimSpace(d.ComposeFile) != msg.base {
+		return m, nil
+	}
+	awaited := d.overrideChecking
+	d.overrideChecking = false
+	if awaited && m.createNoticeErr {
+		m.clearCreateNotice() // "still loading"
+	}
+	if d.Mode != createModeCompose {
+		d.composeFilePending = d.composeFilePending || awaited
+		return m, nil
+	}
+	if msg.err != nil {
+		text := "checking " + msg.base + ": " + friendlyDockerError(msg.err)
+		if awaited {
+			d.composeFileError = text
+		}
+		m.status, m.statusErr = text, true
+		return m, nil
+	}
+	d.BaseFileMissing = msg.baseFileMissing
+	if strings.TrimSpace(d.Service) != msg.service {
+		return m, nil // the override found is another service's
+	}
+	if msg.found {
+		m.loadFoundOverride(msg.content)
+	} else if msg.baseFileMissing && d.Editing && !d.OverrideRawSet {
+		// Only the edit/adopt flow is about an existing container; a
+		// fresh create draft must not inherit the selection's shape.
+		m.backfillAdoptDraft(m.selectedContainer())
+	}
+	return m, nil
+}
+
+func checkRemoteOverrideCmd(system config.System, base, service string, epoch uint64) tea.Cmd {
 	base = strings.TrimSpace(base)
 	service = strings.TrimSpace(service)
 	if base == "" || service == "" {
@@ -710,15 +921,16 @@ func checkRemoteOverrideCmd(system config.System, base, service string) tea.Cmd 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		baseMissing := false
-		if _, err := sshRun(ctx, system, "test -f "+systems.ShellQuote(base), ""); err != nil {
-			baseMissing = true
+		msg := createOverrideCheckMsg{epoch: epoch, service: service, base: base}
+		// A failed connection must not look like a missing file: that would
+		// offer to create a new file over the one that is there.
+		if msg.baseFileMissing, msg.err = remoteFileMissing(ctx, system, base); msg.err != nil {
+			return msg
 		}
-		output, err := sshRun(ctx, system, "cat "+systems.ShellQuote(overridePath), "")
-		if err != nil {
-			return createOverrideCheckMsg{service: service, base: base, found: false, baseFileMissing: baseMissing}
+		if output, err := sshRun(ctx, system, "cat "+systems.ShellQuote(overridePath), ""); err == nil {
+			msg.content, msg.found = string(output), true
 		}
-		return createOverrideCheckMsg{service: service, base: base, content: string(output), found: true, baseFileMissing: baseMissing}
+		return msg
 	}
 }
 
@@ -1087,8 +1299,10 @@ func (m Model) handleCreateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case "ctrl+s":
+		cmd = m.checkTypedComposeFileCmd()
 		m.validateCreateDraft()
 	case "ctrl+enter", "alt+enter":
+		cmd = m.checkTypedComposeFileCmd()
 		if m.validateCreateDraft() {
 			m.createDraft.Confirming = true
 			m.prepareComposeConfirmDiff()
@@ -1127,6 +1341,9 @@ func (m Model) handleCreateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if len(msg.Runes) > 0 {
 			cmd = m.forwardToFieldEditor(msg)
 		}
+	}
+	if m.overlay == overlayCreate && m.createField != createFieldComposeFile {
+		cmd = batchCreateCmds(cmd, m.checkTypedComposeFileCmd())
 	}
 	return m, cmd
 }
@@ -1417,9 +1634,113 @@ func pullThenCreate(ctx context.Context, provider app.Provider, spec app.Contain
 	return provider.CreateContainer(ctx, spec)
 }
 
+// replacementCheck times verifyReplacement: how often it looks, how long a
+// container without a health check must stay up, and the limits on waiting for
+// one that has a health check. Tests shorten it.
+var replacementCheck = struct{ poll, settle, minHealth, maxHealth time.Duration }{
+	poll: 500 * time.Millisecond, settle: 3 * time.Second, minHealth: time.Minute, maxHealth: 5 * time.Minute,
+}
+
+// verifyReplacement reports whether a just-started replacement is good enough
+// to give up the original for: running, never restarted, and healthy if it has
+// a health check (the rules image updates use). A container that already
+// finished with exit code 0, under a policy that doesn't restart it, is a
+// one-shot job that did its work and passes too.
+func verifyReplacement(ctx context.Context, provider app.Provider, id domain.ResourceID) error {
+	started := time.Now()
+	tick := time.NewTicker(replacementCheck.poll)
+	defer tick.Stop()
+	for {
+		ctr, err := provider.Container(ctx, id)
+		if err != nil {
+			return fmt.Errorf("checking replacement: %w", err)
+		}
+		switch {
+		case ctr.Restarting || ctr.State == domain.StateRestarting || ctr.RestartCount > 0:
+			return errors.New("replacement keeps restarting")
+		case ctr.Health == domain.HealthUnhealthy:
+			return errors.New("replacement is unhealthy")
+		case !ctr.IsRunning():
+			status, err := containerStatusText(ctx, provider, id)
+			if err != nil {
+				return fmt.Errorf("replacement stopped after starting; checking its exit code: %w", err)
+			}
+			oneShot := ctr.RestartPolicy == "" || ctr.RestartPolicy == "no" || ctr.RestartPolicy == "on-failure"
+			if oneShot && strings.HasPrefix(status, "Exited (0)") {
+				return nil
+			}
+			return fmt.Errorf("replacement stopped after starting (%s)", emptyAs(status, string(ctr.State)))
+		}
+		elapsed := time.Since(started)
+		check := ctr.HealthCheck
+		if check != nil && len(check.Test) > 0 && check.Test[0] != "NONE" {
+			if ctr.Health == domain.HealthHealthy {
+				return nil
+			}
+			if limit := replacementHealthLimit(*check); elapsed >= limit {
+				return fmt.Errorf("replacement did not become healthy within %s", limit)
+			}
+		} else if elapsed >= replacementCheck.settle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("checking replacement: %w", ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+// replacementHealthLimit is about when Docker itself would call the container
+// unhealthy, within replacementCheck's limits. Zero values are Docker's
+// defaults.
+func replacementHealthLimit(check domain.HealthCheck) time.Duration {
+	interval, timeout, retries := check.Interval, check.Timeout, check.Retries
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	if retries <= 0 {
+		retries = 3
+	}
+	limit := check.StartPeriod + time.Duration(retries)*(interval+timeout)
+	switch {
+	case limit < replacementCheck.minHealth:
+		return replacementCheck.minHealth
+	case limit > replacementCheck.maxHealth:
+		return replacementCheck.maxHealth
+	}
+	return limit
+}
+
+// containerStatusText is id's status as the container list words it, such as
+// "Exited (1) 2 seconds ago". An inspected container has no exit code.
+func containerStatusText(ctx context.Context, provider app.Provider, id domain.ResourceID) (string, error) {
+	snapshot, err := provider.Snapshot(ctx)
+	if err != nil {
+		return "", err
+	}
+	containers := snapshot.Standalone
+	for _, project := range snapshot.Projects {
+		for _, service := range project.Services {
+			containers = append(containers[:len(containers):len(containers)], service.Containers...)
+		}
+	}
+	for _, ctr := range containers {
+		if ctr.ID == id {
+			return ctr.Status, nil
+		}
+	}
+	return "", nil
+}
+
 // Keep the original available until the replacement has been promoted and
-// reached the requested running state. Rollback has its own bounded context
-// because a canceled apply may still have renamed or stopped the original.
+// verified (see verifyReplacement). An original that wasn't running has no
+// working state to protect, so its replacement isn't verified. Rollback has
+// its own bounded context because a canceled apply may still have renamed or
+// stopped the original.
 func replaceContainerInPlace(ctx context.Context, provider app.Provider, id domain.ResourceID, spec app.ContainerCreateSpec, pullFirst bool, progress chan string) (newID domain.ResourceID, resultErr error) {
 	original, err := provider.Container(ctx, id)
 	if err != nil {
@@ -1503,6 +1824,17 @@ func replaceContainerInPlace(ctx context.Context, provider app.Provider, id doma
 		sendActionProgress(progress, "starting "+spec.Name+"…")
 		if err := provider.StartContainer(ctx, replacement); err != nil {
 			return domain.ResourceID{}, fmt.Errorf("starting replacement: %w", err)
+		}
+		// The caller's deadline covers the pull and the swap. Checking gets
+		// its own time, so a slow pull can't fail a good replacement.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), replacementCheck.maxHealth+time.Minute)
+		defer cancel()
+		if active {
+			sendActionProgress(progress, "checking "+spec.Name+"…")
+			if err := verifyReplacement(ctx, provider, replacement); err != nil {
+				return domain.ResourceID{}, err
+			}
 		}
 		if paused {
 			if err := provider.SetContainerPaused(ctx, replacement, true); err != nil {
@@ -1633,12 +1965,12 @@ func (m Model) handleCreateFileBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if entry.Dir {
 			return m, m.browseCreateDir(entry.Path)
 		}
-		m.clearComposeLayers()
-		m.createDraft.ComposeFile = entry.Path
-		m.syncCreateFieldEditor()
+		m.changeComposeFile(entry.Path)
 		m.createBrowsing = false
 		m.status, m.statusErr = "compose file selected", false
-		return m, tea.Batch(m.checkComposeOverrideCmd(), m.loadSelectedComposeFileCmd(entry.Path))
+		cmd := m.composeFileChangedCmd(true)
+		m.revalidateCreateField()
+		return m, cmd
 	}
 	return m, nil
 }
@@ -1965,6 +2297,12 @@ func (d createDraft) Validate() error {
 	if d.Mode == createModeCompose && d.layersError != "" {
 		return errors.New(d.layersError)
 	}
+	if d.Mode == createModeCompose && (d.composeFileLoading || d.overrideChecking) {
+		return errors.New("still loading " + d.ComposeFile)
+	}
+	if d.Mode == createModeCompose && d.composeFileError != "" && !d.BaseFileMissing {
+		return errors.New(d.composeFileError)
+	}
 	if d.Mode == createModeCompose {
 		if strings.TrimSpace(d.Project) == "" {
 			return errors.New("stack is required")
@@ -2154,9 +2492,11 @@ func (d createDraft) ComposeSpec(system config.System) (composeCreateSpec, error
 	if _, err := parseCreateMounts(d.Mounts); err != nil {
 		return composeCreateSpec{}, err
 	}
-	if _, err := parseCreateEnv(d.Env); err != nil {
+	if err := validateComposeEnv(d.Env, d.baseline.Env); err != nil {
 		return composeCreateSpec{}, err
 	}
+	// Never nil: an empty form is known to have loaded no variables.
+	loadedEnv := append([]string{}, splitEnvEntries(d.baseline.Env)...)
 	base := strings.TrimSpace(d.ComposeFile)
 	service := strings.TrimSpace(d.Service)
 	override := layeredServiceOverridePath(system, base, service, d.composeLayers)
@@ -2185,6 +2525,7 @@ func (d createDraft) ComposeSpec(system config.System) (composeCreateSpec, error
 		// fields into it so keys the form doesn't cover survive, instead of
 		// replacing it with the regenerated sparse document.
 		if fields, ok := composeServiceFieldsFromContent(content, service); ok {
+			fields.LoadedEnvironment = loadedEnv
 			if merged, err := mergeComposeServiceFields([]byte(d.OverrideRaw), service, fields, changed); err == nil {
 				content = string(merged)
 			}
@@ -2201,8 +2542,9 @@ func (d createDraft) ComposeSpec(system config.System) (composeCreateSpec, error
 		// base-file merge applies only these, so a field the form never
 		// loaded (a superseded prefill) is left as the file had it rather
 		// than deleted.
-		ChangedFields: changed,
-		FoldOverride:  d.OverrideRawSet && !d.OverrideRawBase,
+		ChangedFields:     changed,
+		LoadedEnvironment: loadedEnv,
+		FoldOverride:      d.OverrideRawSet && !d.OverrideRawBase,
 		// FullBase tells mergeComposeCreateIntoBase it's safe to write
 		// Content over the base file wholesale instead of merging fields
 		// into it — only true when Content is still the complete,
@@ -2322,6 +2664,8 @@ type composeOverrideService struct {
 	Ports       interface{} `yaml:"ports"`
 	Volumes     interface{} `yaml:"volumes"`
 	Environment interface{} `yaml:"environment"`
+	// LoadedEnvironment is composeCreateSpec.LoadedEnvironment, for the merge.
+	LoadedEnvironment []string `yaml:"-"`
 }
 
 // applyOverrideFieldsFromYAML parses content as Compose override YAML and
@@ -2461,8 +2805,10 @@ func summarizeServiceNames(names []string, max int) string {
 
 // normalizeComposeEnvironment reconciles Compose's two allowed environment
 // shapes — a list of "KEY=value" strings, or a KEY: value map — into the
-// list form. Map form has no inherent order, so entries are sorted by key
-// for a stable, predictable Env field value.
+// list form. A variable inherited from the host ("KEY:" or "- KEY") is a bare
+// "KEY", which is not the same as the empty "KEY=". Map form has no inherent
+// order, so entries are sorted by key for a stable, predictable Env field
+// value.
 func normalizeComposeEnvironment(v interface{}) []string {
 	switch val := v.(type) {
 	case []interface{}:
@@ -2477,12 +2823,7 @@ func normalizeComposeEnvironment(v interface{}) []string {
 		out := make([]string, 0, len(val))
 		for k, v := range val {
 			if v == nil {
-				// Compose's "environment:\n  FOO:" means pass the host's
-				// FOO through. The form can only represent KEY=value, so
-				// emit an empty value rather than the literal "<nil>" a
-				// bare %v produced — which silently set the variable to
-				// the string "<nil>".
-				out = append(out, k+"=")
+				out = append(out, k)
 				continue
 			}
 			out = append(out, fmt.Sprintf("%s=%v", k, v))
@@ -2740,11 +3081,31 @@ func pruneComposeBaseBackups(base string) {
 	}
 }
 
+const remoteMissingToken = "whatthedock:missing"
+
+// remoteMissingScript prints remoteMissingToken when file isn't there. The
+// command succeeds either way, so any error from it is the connection's.
+func remoteMissingScript(file string) string {
+	return "test -f " + systems.ShellQuote(file) + " || echo " + remoteMissingToken
+}
+
+func remoteFileMissing(ctx context.Context, system config.System, file string) (bool, error) {
+	output, err := sshRun(ctx, system, remoteMissingScript(file), "")
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(string(output), remoteMissingToken), nil
+}
+
 // backupComposeBaseRemote is backupComposeBase's SSH counterpart. The
 // snapshot path is computed locally (same zero-padded UTC shape) so it can be
 // quoted safely as a single argument and returned for messages.
 func backupComposeBaseRemote(ctx context.Context, system config.System, base string) error {
-	if _, err := sshRun(ctx, system, "test -f "+systems.ShellQuote(base), ""); err != nil {
+	missing, err := remoteFileMissing(ctx, system, base)
+	if err != nil {
+		return fmt.Errorf("backing up %s: %w", base, err)
+	}
+	if missing {
 		return nil
 	}
 	backup := composeBackupPath(base, time.Now())
@@ -3014,6 +3375,10 @@ func defaultApplyComposeStack(ctx context.Context, spec composeCreateSpec) error
 	}
 	composeProgress(spec, "validating stack "+spec.Project+"…")
 	if err := composeCommand(ctx, tempSpec, "config"); err != nil {
+		_ = os.Remove(tempSpec.BaseFile)
+		return err
+	}
+	if err := backupComposeBase(spec.BaseFile); err != nil {
 		_ = os.Remove(tempSpec.BaseFile)
 		return err
 	}
@@ -3303,21 +3668,27 @@ func composeSpecForSelected(selected *domain.Container, system config.System) (c
 // override actually exists on disk, so a plain, never-customized Compose
 // service can still be replicated or deleted without docker compose failing
 // on a missing -f target. Delete and Replicate both need this since,
-// unlike Create, neither is ever about to write one.
-func withExistingOverrideOnly(ctx context.Context, spec composeCreateSpec) composeCreateSpec {
+// unlike Create, neither is ever about to write one. Not being able to tell is
+// an error: acting without an override that exists would use the wrong
+// definition, or leave the file behind.
+func withExistingOverrideOnly(ctx context.Context, spec composeCreateSpec) (composeCreateSpec, error) {
 	if spec.OverrideFile == "" {
-		return spec
+		return spec, nil
 	}
+	var missing bool
+	var err error
 	if spec.System.Kind == "ssh" {
-		if _, err := sshRun(ctx, spec.System, "test -f "+systems.ShellQuote(spec.OverrideFile), ""); err != nil {
-			spec.OverrideFile = ""
-		}
-		return spec
+		missing, err = remoteFileMissing(ctx, spec.System, spec.OverrideFile)
+	} else if _, err = os.Stat(spec.OverrideFile); errors.Is(err, os.ErrNotExist) {
+		missing, err = true, nil
 	}
-	if _, err := os.Stat(spec.OverrideFile); err != nil {
+	if err != nil {
+		return spec, fmt.Errorf("checking for %s: %w", spec.OverrideFile, err)
+	}
+	if missing {
 		spec.OverrideFile = ""
 	}
-	return spec
+	return spec, nil
 }
 
 // defaultApplyComposeDelete permanently removes service: it stops and
@@ -3329,6 +3700,9 @@ func withExistingOverrideOnly(ctx context.Context, spec composeCreateSpec) compo
 // in tools like Portainer, not the override-removal-and-reconcile-to-base
 // behavior earlier versions of Delete used, which left the container
 // running under its base definition instead of actually removing it.
+//
+// The base file is read before anything is removed. If that fails, nothing is
+// deleted, instead of reporting success with the service still defined.
 func defaultApplyComposeDelete(ctx context.Context, spec composeCreateSpec) error {
 	if len(spec.AdditionalFiles) > 0 {
 		return deleteLayeredComposeService(ctx, spec)
@@ -3336,7 +3710,18 @@ func defaultApplyComposeDelete(ctx context.Context, spec composeCreateSpec) erro
 	if spec.System.Kind == "ssh" {
 		return applyComposeDeleteRemote(ctx, spec)
 	}
-	spec = withExistingOverrideOnly(ctx, spec)
+	spec, err := withExistingOverrideOnly(ctx, spec)
+	if err != nil {
+		return err
+	}
+	baseContent, err := os.ReadFile(spec.BaseFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("reading %s: %w", spec.BaseFile, err)
+	}
+	updated, err := composeWithoutService(baseContent, spec)
+	if err != nil {
+		return err
+	}
 	if err := composeCommand(ctx, spec, "rm", "-sf", spec.Service); err != nil {
 		return err
 	}
@@ -3345,13 +3730,8 @@ func defaultApplyComposeDelete(ctx context.Context, spec composeCreateSpec) erro
 			return err
 		}
 	}
-	baseContent, err := os.ReadFile(spec.BaseFile)
-	if err != nil || !baseComposeDefinesService(baseContent, spec.Service) {
+	if updated == nil {
 		return nil
-	}
-	updated, err := removeComposeService(baseContent, spec.Service)
-	if err != nil {
-		return err
 	}
 	// Back up, then write atomically — delete used to overwrite the base
 	// file in place, so a crash or a bad edit left no recoverable copy.
@@ -3369,9 +3749,34 @@ func defaultApplyComposeDelete(ctx context.Context, spec composeCreateSpec) erro
 	return nil
 }
 
+// composeWithoutService is base with spec's service removed, or nil when base
+// doesn't define it.
+func composeWithoutService(base []byte, spec composeCreateSpec) ([]byte, error) {
+	if err := lintComposeYAML(string(base)); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", spec.BaseFile, err)
+	}
+	if !baseComposeDefinesService(base, spec.Service) {
+		return nil, nil
+	}
+	return removeComposeService(base, spec.Service)
+}
+
 // applyComposeDeleteRemote is defaultApplyComposeDelete's SSH counterpart.
 func applyComposeDeleteRemote(ctx context.Context, spec composeCreateSpec) error {
-	spec = withExistingOverrideOnly(ctx, spec)
+	spec, err := withExistingOverrideOnly(ctx, spec)
+	if err != nil {
+		return err
+	}
+	baseContent, err := sshRun(ctx, spec.System, "cat "+systems.ShellQuote(spec.BaseFile), "")
+	if err != nil {
+		if missing, checkErr := remoteFileMissing(ctx, spec.System, spec.BaseFile); checkErr != nil || !missing {
+			return fmt.Errorf("reading %s: %w", spec.BaseFile, err)
+		}
+	}
+	updated, err := composeWithoutService(baseContent, spec)
+	if err != nil {
+		return err
+	}
 	if err := composeCommand(ctx, spec, "rm", "-sf", spec.Service); err != nil {
 		return err
 	}
@@ -3380,13 +3785,8 @@ func applyComposeDeleteRemote(ctx context.Context, spec composeCreateSpec) error
 			return err
 		}
 	}
-	baseContent, err := sshRun(ctx, spec.System, "cat "+systems.ShellQuote(spec.BaseFile), "")
-	if err != nil || !baseComposeDefinesService(baseContent, spec.Service) {
+	if updated == nil {
 		return nil
-	}
-	updated, err := removeComposeService(baseContent, spec.Service)
-	if err != nil {
-		return err
 	}
 	if err := backupComposeBaseRemote(ctx, spec.System, spec.BaseFile); err != nil {
 		return err
@@ -3466,7 +3866,10 @@ func applyComposeDeleteStackRemote(ctx context.Context, spec composeCreateSpec) 
 // recreates a service when its image changed, so no separate remove step
 // is needed here (unlike the standalone-container path).
 func defaultApplyComposeReplicate(ctx context.Context, spec composeCreateSpec) error {
-	spec = withExistingOverrideOnly(ctx, spec)
+	spec, err := withExistingOverrideOnly(ctx, spec)
+	if err != nil {
+		return err
+	}
 	if err := composeCommand(ctx, spec, "pull", spec.Service); err != nil {
 		return err
 	}
@@ -3599,6 +4002,26 @@ func parseCreateEnv(value string) ([]string, error) {
 		}
 	}
 	return parts, nil
+}
+
+// validateComposeEnv is parseCreateEnv's check for a Compose service, where a
+// bare "NAME" means the variable is inherited from the host. Only names loaded
+// that way are accepted: a new one is far more likely a value with an unquoted
+// comma.
+func validateComposeEnv(value, loaded string) error {
+	inherited := map[string]bool{}
+	for _, entry := range splitEnvEntries(loaded) {
+		if !strings.Contains(entry, "=") {
+			inherited[entry] = true
+		}
+	}
+	for _, entry := range splitEnvEntries(value) {
+		name, _, assigned := strings.Cut(entry, "=")
+		if strings.TrimSpace(name) == "" || (!assigned && !inherited[entry]) {
+			return fmt.Errorf("env %q must be KEY=value", entry)
+		}
+	}
+	return nil
 }
 
 func splitCommand(value string) []string {
@@ -3845,9 +4268,9 @@ func (m *Model) setCreateFieldValue(value string) {
 		m.createDraft.Env = value
 	case createFieldComposeFile:
 		if value != m.createDraft.ComposeFile {
-			m.clearComposeLayers()
+			m.changeComposeFile(value)
+			m.createDraft.composeFilePending = true
 		}
-		m.createDraft.ComposeFile = value
 	case createFieldNetworks:
 		m.createDraft.Networks = value
 	}

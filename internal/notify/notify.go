@@ -89,12 +89,22 @@ func New(cfg Config) (Multi, error) {
 func httpURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("%q must be an http(s) URL", raw)
+		return nil, errors.New("must be an http(s) URL")
 	}
 	return u, nil
+}
+
+// withoutURL drops the URL that net/url and net/http put in their errors. A
+// webhook URL or ntfy topic is a secret, and these errors get logged.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }
 
 type ntfy struct{ server, topic, token string }
@@ -108,7 +118,7 @@ func newNtfy(raw, token string) (ntfy, error) {
 	slash := strings.LastIndex(path, "/")
 	topic := path[slash+1:]
 	if topic == "" {
-		return ntfy{}, fmt.Errorf("ntfy URL %q needs a topic, like https://ntfy.sh/my-topic", raw)
+		return ntfy{}, errors.New("ntfy URL needs a topic, like https://ntfy.sh/my-topic")
 	}
 	u.Path = path[:slash] + "/"
 	u.RawQuery, u.Fragment = "", ""
@@ -162,7 +172,7 @@ func postJSON(ctx context.Context, channel, target string, payload any, headers 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", channel, withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for key, value := range headers {
@@ -170,7 +180,7 @@ func postJSON(ctx context.Context, channel, target string, payload any, headers 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %w", channel, err)
+		return fmt.Errorf("%s: %w", channel, withoutURL(err))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))

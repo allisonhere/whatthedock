@@ -231,7 +231,7 @@ func (m Model) handleVulnsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleVulnImagesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	p := &m.vulns.panel
-	rows := m.vulnImageRows()
+	rows := m.filteredVulnImageRows(m.vulnImageRows())
 	switch msg.String() {
 	case "esc", "q":
 		m.overlay = overlayNone
@@ -550,6 +550,25 @@ func vulnFindingDetail(f vulnscan.Finding, ignored map[string]bool) []string {
 	return rows
 }
 
+// filteredVulnImageRows applies the severity filter. Rendering and the key
+// handler both use it, so the highlighted row is the one a key acts on.
+func (m Model) filteredVulnImageRows(all []vulnImageRow) []vulnImageRow {
+	filter := clamp(m.vulns.panel.filter, 0, len(vulnFilters)-1)
+	if filter == 0 {
+		return all
+	}
+	var list []vulnImageRow
+	for _, row := range all {
+		if !row.scanned {
+			continue
+		}
+		if worst, any := row.counts.Worst(); any && worst >= vulnFilters[filter].min {
+			list = append(list, row)
+		}
+	}
+	return list
+}
+
 func (m Model) vulnImagesOverlay(renderer tideui.Renderer, width, bodyWidth int) *tideui.Overlay {
 	p := m.vulns.panel
 	all := m.vulnImageRows()
@@ -577,25 +596,12 @@ func (m Model) vulnImagesOverlay(renderer tideui.Renderer, width, bodyWidth int)
 		rows = append(rows, "", "No containers on this system.")
 		return vulnPanelOverlay(renderer, "Vulnerabilities", width, rows, "Esc close")
 	}
-	minSev := vulnFilters[clamp(p.filter, 0, len(vulnFilters)-1)].min
 	if p.filter > 0 {
 		rows = append(rows, "Showing images with "+vulnFilters[p.filter].label+" findings (Tab changes)")
 	} else {
 		rows = append(rows, "")
 	}
-	var list []vulnImageRow
-	for _, row := range all {
-		if p.filter > 0 {
-			if !row.scanned {
-				continue
-			}
-			worst, any := row.counts.Worst()
-			if !any || worst < minSev {
-				continue
-			}
-		}
-		list = append(list, row)
-	}
+	list := m.filteredVulnImageRows(all)
 	nameW := min(36, max(12, bodyWidth/4))
 	// prefix 2, gaps 2+1+2, five count columns (28), age 9.
 	ctrW := max(6, bodyWidth-2-nameW-5-28-9)

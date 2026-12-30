@@ -56,6 +56,10 @@ func (l *LocalFS) Clean(p string) string {
 	return filepath.Clean(p)
 }
 
+func (l *LocalFS) RealPath(_ context.Context, p string) (string, error) {
+	return filepath.EvalSymlinks(p)
+}
+
 func (l *LocalFS) List(ctx context.Context, dir string) (Listing, error) {
 	items, err := os.ReadDir(dir)
 	if err != nil {
@@ -120,6 +124,9 @@ func (l *LocalFS) CreateFile(_ context.Context, p string) error {
 }
 
 func (l *LocalFS) Rename(ctx context.Context, from, to string) error {
+	if l.protected(from) {
+		return fmt.Errorf("rename %s: %w", from, ErrRefused)
+	}
 	if _, err := os.Lstat(to); err == nil {
 		return fmt.Errorf("%s: %w", l.Base(to), ErrExists)
 	}
@@ -127,6 +134,9 @@ func (l *LocalFS) Rename(ctx context.Context, from, to string) error {
 	if errors.Is(err, syscall.EXDEV) {
 		// Across filesystems: copy, then remove the original.
 		if err := l.Copy(ctx, from, to); err != nil {
+			if !errors.Is(err, ErrExists) {
+				_ = os.RemoveAll(to) // the partial copy; from is untouched
+			}
 			return err
 		}
 		return os.RemoveAll(from)
@@ -134,9 +144,16 @@ func (l *LocalFS) Rename(ctx context.Context, from, to string) error {
 	return err
 }
 
+// protected reports the paths too dangerous to delete or move away: the
+// root and the home directory.
+func (l *LocalFS) protected(p string) bool {
+	clean := filepath.Clean(p)
+	return clean == l.home || clean == filepath.VolumeName(clean)+string(filepath.Separator)
+}
+
 func (l *LocalFS) Remove(_ context.Context, p string) error {
 	clean := filepath.Clean(p)
-	if clean == string(filepath.Separator) || clean == l.home || clean == filepath.VolumeName(clean)+string(filepath.Separator) {
+	if l.protected(clean) {
 		return fmt.Errorf("delete %s: %w", clean, ErrRefused)
 	}
 	return os.RemoveAll(clean)

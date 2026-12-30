@@ -96,7 +96,11 @@ journalctl --user -u whatthedock-watch -f
 
 `install-service` writes `~/.config/systemd/user/whatthedock-watch.service`
 pointing at the binary you ran it from. Run it again after moving the
-binary.
+binary, or if you installed the service with version 0.1.45 or older, followed
+by `systemctl --user daemon-reload`.
+
+Stopping the service while it replaces a container waits until that is finished
+or undone. This can take several minutes; the service allows up to 30.
 
 To try it in a terminal first, run `whatthedock watch`. Use
 `whatthedock watch -system nas,local` to limit it to some systems (by ID or

@@ -37,7 +37,8 @@ func TestComposeCuratorSavesRunningStackWithNote(t *testing.T) {
 		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 		model = updated.(Model)
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = updated.(Model).Update(runCmd(t, cmd))
 	model = updated.(Model)
 
 	entries, err := catalog.Load(model.catalogDir)

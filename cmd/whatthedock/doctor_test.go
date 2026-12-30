@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,8 @@ func baseDoctorDeps(t *testing.T) doctorDeps {
 	// stray "1 stale" warning). Each test that wants a socket uses its own
 	// t.TempDir() path through the Remote systems check instead.
 	t.Setenv("TMPDIR", t.TempDir())
+	// The tunnel socket directory is scanned too.
+	t.Setenv("XDG_RUNTIME_DIR", shortTempDir(t))
 	return doctorDeps{
 		version:      "v1.2.3",
 		commit:       "abc1234",
@@ -63,6 +66,41 @@ func baseDoctorDeps(t *testing.T) doctorDeps {
 		runComposeVersion: func(context.Context) (string, error) { return "2.24.0", nil },
 		currentUser:       func() (string, error) { return "testuser", nil },
 		passwordFor:       func(string) (string, error) { return "", errors.New("no password stored") },
+	}
+}
+
+// shortTempDir is a temp directory whose path leaves room for a unix socket
+// name; t.TempDir() embeds the test's name.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "wtd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// Default tunnel sockets moved out of the temp directory; doctor must count
+// them where they live now, and still see ones earlier versions left behind.
+func TestDoctorScansTunnelSocketDirAndLegacyTempDir(t *testing.T) {
+	deps := baseDoctorDeps(t)
+	dir := config.TunnelSocketDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(dir, "abc.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.WriteFile(filepath.Join(os.TempDir(), "whatthedock-remote-1.sock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	check, ok := findCheck(buildDoctorReport(context.Background(), deps), sectionLocal, "Tunnel sockets")
+	if !ok || check.Message != "1 stale, 1 live" {
+		t.Fatalf("Tunnel sockets check = %+v, want 1 stale, 1 live", check)
 	}
 }
 

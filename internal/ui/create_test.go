@@ -2414,10 +2414,10 @@ func TestApplyComposeDeleteRemoteStopsContainerAndRemovesOverride(t *testing.T) 
 	// so "test -f" (override exists) and "cat" (base file, empty -> doesn't
 	// define the service) both resolve without a registered response.
 	wantScripts := []string{
-		"test -f '/srv/media-stack/compose.whatthedock.cache.yml'",
+		remoteMissingScript("/srv/media-stack/compose.whatthedock.cache.yml"),
+		"cat '/srv/media-stack/compose.yml'",
 		"docker 'compose' '-p' 'media-stack' '-f' '/srv/media-stack/compose.yml' '-f' '/srv/media-stack/compose.whatthedock.cache.yml' 'rm' '-sf' 'cache'",
 		"rm -f '/srv/media-stack/compose.whatthedock.cache.yml'",
-		"cat '/srv/media-stack/compose.yml'",
 	}
 	if len(fake.calls) != len(wantScripts) {
 		t.Fatalf("calls = %#v, want %#v", fake.calls, wantScripts)
@@ -2439,7 +2439,7 @@ func TestApplyComposeDeleteRemoteRemovesServiceFromBaseWhenDefined(t *testing.T)
 		OverrideFile: "/srv/media-stack/compose.whatthedock.cache.yml",
 		System:       system,
 	}
-	fake.respond("test -f '/srv/media-stack/compose.whatthedock.cache.yml'", "", errors.New("no such file"))
+	fake.respond(remoteMissingScript("/srv/media-stack/compose.whatthedock.cache.yml"), remoteMissingToken+"\n", nil)
 	fake.respond("cat '/srv/media-stack/compose.yml'", "services:\n  cache:\n    image: redis:7\n  web:\n    image: nginx:latest\n", nil)
 
 	if err := applyComposeDeleteRemote(context.Background(), spec); err != nil {
@@ -3710,7 +3710,7 @@ func TestCheckRemoteOverrideCmdFindsExistingOverride(t *testing.T) {
 	overrideContent := "services:\n  radarr:\n    image: radarr:custom\n"
 	fake.respond("cat '/srv/media-stack/compose.whatthedock.radarr.yml'", overrideContent, nil)
 
-	cmd := checkRemoteOverrideCmd(system, "/srv/media-stack/compose.yml", "radarr")
+	cmd := checkRemoteOverrideCmd(system, "/srv/media-stack/compose.yml", "radarr", 0)
 	if cmd == nil {
 		t.Fatal("checkRemoteOverrideCmd() = nil, want a Cmd")
 	}
@@ -3727,9 +3727,9 @@ func TestCheckRemoteOverrideCmdFindsExistingOverride(t *testing.T) {
 func TestCheckRemoteOverrideCmdFlagsMissingBaseFile(t *testing.T) {
 	fake := withFakeSSHRun(t)
 	system := config.System{Kind: "ssh", SSHHost: "jarvis", Name: "jarvis"}
-	fake.respond("test -f '/tmp/jarvis-portainer-stack.yml'", "", errors.New("no such file or directory"))
+	fake.respond(remoteMissingScript("/tmp/jarvis-portainer-stack.yml"), remoteMissingToken+"\n", nil)
 
-	cmd := checkRemoteOverrideCmd(system, "/tmp/jarvis-portainer-stack.yml", "telegraf")
+	cmd := checkRemoteOverrideCmd(system, "/tmp/jarvis-portainer-stack.yml", "telegraf", 0)
 	msg := runCmd(t, cmd).(createOverrideCheckMsg)
 	if !msg.baseFileMissing {
 		t.Fatalf("msg = %#v, want baseFileMissing=true", msg)
@@ -3745,7 +3745,7 @@ func TestCheckRemoteOverrideCmdBaseFileNotMissingWhenPresent(t *testing.T) {
 	system := config.System{Kind: "ssh", SSHHost: "jarvis", Name: "jarvis"}
 	fake.respond("test -f '/srv/media-stack/compose.yml'", "", nil)
 
-	cmd := checkRemoteOverrideCmd(system, "/srv/media-stack/compose.yml", "radarr")
+	cmd := checkRemoteOverrideCmd(system, "/srv/media-stack/compose.yml", "radarr", 0)
 	msg := runCmd(t, cmd).(createOverrideCheckMsg)
 	if msg.baseFileMissing {
 		t.Fatalf("msg = %#v, want baseFileMissing=false", msg)

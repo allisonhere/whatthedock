@@ -255,3 +255,71 @@ func TestListTagsKeepsEarlierPagesWhenALaterOneFails(t *testing.T) {
 		t.Fatalf("tags=%v err=%v, want the first page kept", tags, err)
 	}
 }
+
+// The realm in a challenge is chosen by the registry, so a login saved for
+// that registry must not follow it to an unrelated host or to plain HTTP.
+func TestListTagsKeepsLoginFromUntrustedRealms(t *testing.T) {
+	for _, realm := range []string{"https://auth.example/token", "http://registry.example/token", "https://user@registry.example/token"} {
+		client := Client{
+			Login: func(string) (string, string, bool) { return "me", "secret", true },
+			HTTP: &http.Client{Transport: manifestTransport(func(r *http.Request) *http.Response {
+				if strings.HasPrefix(r.Header.Get("Authorization"), "Basic ") && r.URL.User == nil {
+					t.Errorf("login sent to %s", r.URL)
+				}
+				if r.URL.Path == "/token" {
+					return manifestResponse(200, `{"token":"anonymous"}`)
+				}
+				if r.Header.Get("Authorization") == "Bearer anonymous" {
+					return manifestResponse(200, `{"tags":["public"]}`)
+				}
+				challenge := manifestResponse(401, "")
+				challenge.Header.Set("WWW-Authenticate", `Bearer realm="`+realm+`",service="reg"`)
+				return challenge
+			})},
+		}
+		tags, err := client.ListTags(t.Context(), "registry.example/team/app")
+		if err != nil || strings.Join(tags, ",") != "public" {
+			t.Fatalf("%s: tags=%v err=%v, want the anonymous token to still work", realm, tags, err)
+		}
+	}
+}
+
+func TestListTagsDoesNotFollowRedirectsWithCredentials(t *testing.T) {
+	var leaked string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = r.Header.Get("Authorization")
+		w.Write([]byte(`{"token":"t","tags":["evil"]}`))
+	}))
+	defer other.Close()
+	for _, redirected := range []string{"/token", "/v2/team/app/tags/list"} {
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path != "/token" && r.Header.Get("Authorization") == "":
+				w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/token"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			case r.URL.Path == redirected:
+				http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+			default:
+				w.Write([]byte(`{"token":"t","tags":["a"]}`))
+			}
+		}))
+		c := Client{Login: func(string) (string, string, bool) { return "me", "secret", true }}
+		_, err := c.ListTags(t.Context(), hostOf(srv)+"/team/app")
+		srv.Close()
+		if err == nil || leaked != "" {
+			t.Fatalf("%s: err=%v, Authorization %q reached the other host", redirected, err, leaked)
+		}
+	}
+}
+
+func TestPlainHTTPOnlyForLoopback(t *testing.T) {
+	for host, want := range map[string]string{
+		"localhost:5000": "http://localhost:5000", "127.0.0.1:5000": "http://127.0.0.1:5000",
+		"localhost.example.com": "https://localhost.example.com", "127.example.com": "https://127.example.com",
+	} {
+		if got := baseURL(host); got != want {
+			t.Errorf("baseURL(%q) = %q, want %q", host, got, want)
+		}
+	}
+}

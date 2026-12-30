@@ -120,12 +120,14 @@ func NewHeldRecord(plan Plan, reason string, hold HoldDetail, now time.Time) Rec
 }
 
 type Record struct {
-	ID            string
-	Time          time.Time
-	Duration      time.Duration
-	Result        Outcome
-	Failure       string
-	Plan          Plan
+	ID       string
+	Time     time.Time
+	Duration time.Duration
+	Result   Outcome
+	Failure  string
+	Plan     Plan
+	// Target is the daemon's ID for the deployed image once that is known,
+	// and the registry configuration digest until then.
 	Target        digest.Digest
 	Retained      string
 	RetainedUntil time.Time
@@ -133,6 +135,20 @@ type Record struct {
 	Restored      bool
 	// Hold is set on Held records.
 	Hold *HoldDetail `json:",omitempty"`
+}
+
+// Deployed reports whether a container's image ID is the one this record
+// deployed. Records saved by older versions have the configuration digest as
+// their Target whatever ID the daemon uses, so the approved image counts too.
+func (r Record) Deployed(id string) bool {
+	return id != "" && id == r.Target.String() || r.Plan.Check.Remote.Matches(digest.Digest(id))
+}
+
+// ForCandidate reports whether this record deployed or held the registry image
+// with this configuration, whichever digest its Target uses.
+func (r Record) ForCandidate(configuration digest.Digest) bool {
+	remote := r.Plan.Check.Remote
+	return configuration != "" && (r.Target == configuration || remote.Configuration == configuration && remote.Matches(r.Target))
 }
 
 func (r Record) CanRollback(now time.Time) bool {
@@ -221,8 +237,8 @@ func (e Engine) deploy(ctx context.Context, plan Plan, downloaded map[string]boo
 	}
 	e.report(plan, ManifestVerified, app.PullProgress{})
 	key := ref.String()
-	localReference := approved.Configuration.String()
-	if !downloaded[key] && e.Backend.EnsureImage(ctx, localReference, approved.Configuration) != nil {
+	image, found := localImage(ctx, e.Backend, approved, "")
+	if !found && !downloaded[key] {
 		e.report(plan, Downloading, app.PullProgress{})
 		pullCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 		err = e.Backend.PullUpdate(pullCtx, plan, func(p app.PullProgress) { e.report(plan, Downloading, p) })
@@ -235,16 +251,17 @@ func (e Engine) deploy(ctx context.Context, plan Plan, downloaded map[string]boo
 			result.Failure = "approved image download failed"
 			return
 		}
-		if e.Backend.EnsureImage(ctx, key, approved.Configuration) != nil {
+		if image, found = localImage(ctx, e.Backend, approved, key); !found {
 			result.Failure = "download did not match the approved manifest"
 			return
 		}
 		downloaded[key] = true
 	}
-	if err := e.Backend.EnsureImage(ctx, localReference, approved.Configuration); err != nil {
+	if !found || e.Backend.EnsureImage(ctx, image.String(), image) != nil {
 		result.Failure = "download did not match the approved image"
 		return
 	}
+	result.Target = image
 	e.report(plan, TargetVerified, app.PullProgress{})
 	// Inspect again after the download. A stale plan cannot begin replacement.
 	validation, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -259,11 +276,7 @@ func (e Engine) deploy(ctx context.Context, plan Plan, downloaded map[string]boo
 		result.Result, result.Failure = Skipped, "cancelled before replacement"
 		return
 	}
-	retention := e.Options.Retention
-	if retention <= 0 {
-		retention = 7 * 24 * time.Hour
-	}
-	result.RetainedUntil = time.Now().Add(retention)
+	result.RetainedUntil = time.Now().Add(e.retention())
 	result.Retained = RetentionRepository + ":" + result.ID
 	result.Result = Pending
 	if err := e.Store.Save(result); err != nil {
@@ -287,14 +300,14 @@ func (e Engine) deploy(ctx context.Context, plan Plan, downloaded map[string]boo
 	}
 	e.report(plan, PreviousPreserved, app.PullProgress{})
 	e.report(plan, Replacing, app.PullProgress{})
-	change, err := e.Backend.ApplyUpdate(critical, plan, localReference, approved.Configuration, result.ID)
+	change, err := e.Backend.ApplyUpdate(critical, plan, image.String(), image, result.ID)
 	if err != nil {
 		result.Result, result.Failure = Failed, err.Error()
 		e.recover(plan, change, &result)
 		return
 	}
 	e.report(plan, Verifying, app.PullProgress{})
-	verification, err := e.verify(critical, plan, approved.Configuration)
+	verification, err := e.verify(critical, plan, image)
 	if err != nil {
 		result.Result, result.Failure = Failed, err.Error()
 		if e.Options.AutoRollback {
@@ -329,25 +342,79 @@ func (e Engine) recover(plan Plan, change Change, record *Record) {
 
 func (e Engine) criticalTimeout() time.Duration { return 4*time.Minute + e.Options.HealthTimeout }
 
+func (e Engine) retention() time.Duration {
+	if e.Options.Retention <= 0 {
+		return 7 * 24 * time.Hour
+	}
+	return e.Options.Retention
+}
+
+// rollbackPlan describes a rollback as an update of the workload running now
+// back to image, so that an interrupted rollback can be undone like an
+// interrupted update.
+func rollbackPlan(plan Plan, current []domain.Container, image digest.Digest) Plan {
+	plan.Members = make([]Member, 0, len(current))
+	for _, ctr := range current {
+		plan.Members = append(plan.Members, Member{
+			ID: ctr.ID, Name: ctr.DisplayName(), Image: digest.Digest(ctr.ImageID), Running: ctr.State == domain.StateRunning,
+			HealthCheck: hasHealthCheck(ctr), Mounts: ctr.Mounts,
+		})
+	}
+	plan.Check.RunningID = plan.Members[0].Image
+	plan.Check.Remote = registry.Manifest{Configuration: image}
+	return plan
+}
+
+func hasHealthCheck(ctr domain.Container) bool {
+	return ctr.HealthCheck != nil && len(ctr.HealthCheck.Test) > 0 && ctr.HealthCheck.Test[0] != "NONE"
+}
+
+// settleRollback drops the journal of a rollback that needs no recovery: the
+// configuration may hold secrets, and the image it deployed from isn't needed.
+func (e Engine) settleRollback(result *Record) {
+	result.Plan.Data = nil
+	if result.Retained == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if e.Backend.ReleaseImage(ctx, result.Retained) == nil {
+		result.Retained = ""
+	} else {
+		// There is nothing left to restore; history cleanup retries the tag.
+		result.Restored = true
+	}
+}
+
 func (e Engine) Rollback(ctx context.Context, record Record) (result Record) {
 	result = Record{ID: operationID(), Time: time.Now(), Result: Failed, Plan: record.Plan}
 	result.Plan.Data = nil
+	unlock := func() {}
+	// unfinished is set while a failed recovery leaves the workload between
+	// the two versions, which only the journal can repair.
+	unfinished := false
 	defer func() {
+		if !unfinished {
+			e.settleRollback(&result)
+		}
 		result.Duration = time.Since(result.Time)
 		if result.ID != "" && e.Store.Save(result) != nil {
 			result.Failure = joinFailure(result.Failure, "history could not be saved")
 		}
+		unlock()
+		// Callers only need public review fields.
+		result.Plan.Data = nil
 	}()
 	if len(record.Plan.Members) == 0 || result.ID == "" {
 		result.Failure = "invalid rollback record"
 		return result
 	}
-	unlock, lockErr := e.Store.Lock(record.Plan.Daemon)
+	release, lockErr := e.Store.Lock(record.Plan.Daemon)
 	if lockErr != nil {
 		result.Failure = "another image update is active or rollback storage is unavailable"
 		return result
 	}
-	defer unlock()
+	unlock = release
 	if latest, err := e.Store.Load(record.ID); err != nil || latest.Restored || latest.Retained != record.Retained {
 		result.Failure = "retained rollback record has changed"
 		return result
@@ -368,7 +435,7 @@ func (e Engine) Rollback(ctx context.Context, record Record) (result Record) {
 	current, err := e.Backend.UpdateMembers(validation, plan)
 	currentMatches := err == nil && len(current) == len(plan.Members)
 	for _, ctr := range current {
-		currentMatches = currentMatches && ctr.ImageID == record.Target.String() && ctr.Labels[OperationLabel] == record.ID
+		currentMatches = currentMatches && record.Deployed(ctr.ImageID) && ctr.Labels[OperationLabel] == record.ID
 	}
 	if !currentMatches {
 		recovery, ok := e.Backend.(interruptedRecovery)
@@ -398,16 +465,30 @@ func (e Engine) Rollback(ctx context.Context, record Record) (result Record) {
 	}
 	critical, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.criticalTimeout())
 	defer cancel()
+	result.Plan = rollbackPlan(plan, current, result.Target)
+	result.Result = Pending
+	result.Retained = RetentionRepository + ":" + result.ID
+	result.RetainedUntil = time.Now().Add(e.retention())
+	if err := e.Store.Save(result); err != nil {
+		result.Retained = ""
+		result.Result, result.Failure = Failed, "could not save rollback record"
+		return result
+	}
+	if err := e.Backend.RetainImage(critical, result.Plan.Members[0].Image, result.Retained); err != nil {
+		result.Result, result.Failure = Failed, "current image could not be retained"
+		return result
+	}
 	e.report(plan, Recovering, app.PullProgress{})
 	change, err := e.Backend.ApplyUpdate(critical, plan, record.Retained, result.Target, result.ID)
 	if err == nil {
 		result.Verification, err = e.verify(critical, plan, result.Target)
 	}
 	if err != nil {
-		result.Failure = err.Error()
+		result.Result, result.Failure = Failed, err.Error()
 		e.recover(plan, change, &result)
+		unfinished = change.Undo != nil && !result.Restored
 	} else if change.Finish != nil && change.Finish(critical) != nil {
-		result.Failure = "previous image restored; replacement cleanup failed"
+		result.Result, result.Failure = Failed, "previous image restored; replacement cleanup failed"
 	} else {
 		result.Result = Succeeded
 		record.Restored = true
@@ -452,7 +533,7 @@ func (e Engine) verify(ctx context.Context, plan Plan, image digest.Digest) (str
 			if !ctr.IsRunning() || ctr.Restarting || ctr.RestartCount > 0 || ctr.Health == domain.HealthUnhealthy {
 				return "", errors.New("recreated workload exited, restarted or is unhealthy")
 			}
-			hasHealth := ctr.HealthCheck != nil && len(ctr.HealthCheck.Test) > 0 && ctr.HealthCheck.Test[0] != "NONE"
+			hasHealth := hasHealthCheck(ctr)
 			if hasHealth && ctr.Health != domain.HealthHealthy {
 				ready = false
 			}

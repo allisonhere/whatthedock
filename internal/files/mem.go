@@ -144,6 +144,10 @@ func (m *MemFS) Clean(p string) string {
 	return cleanSlash(p)
 }
 
+func (m *MemFS) RealPath(ctx context.Context, p string) (string, error) {
+	return resolveSlash(p, func(p string) (Entry, error) { return m.Stat(ctx, p) })
+}
+
 func notFound(p string) error { return fmt.Errorf("%s: %w", p, fs.ErrNotExist) }
 
 // allowedLocked applies Caps and the require-root switch to a change.

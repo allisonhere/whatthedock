@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,6 +60,10 @@ type FileContent struct {
 	Content    string
 	Primary    bool
 }
+
+// writeMu serializes changes to the index: each one loads it, edits it and
+// writes it back, and background saves run beside edits made in the UI.
+var writeMu sync.Mutex
 
 type indexFile struct {
 	Entries []Entry `json:"entries"`
@@ -157,6 +162,8 @@ func ReadFiles(dir, id string) ([]FileContent, error) {
 }
 
 func Save(dir, name, content string) (Entry, error) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	if strings.TrimSpace(dir) == "" {
 		return Entry{}, errors.New("compose catalog is unavailable without a settings path")
 	}
@@ -185,6 +192,8 @@ func Save(dir, name, content string) (Entry, error) {
 }
 
 func SaveStack(dir, name, note, sourceSystem string, sourcePaths []string, files []FileContent) (Entry, error) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	if strings.TrimSpace(dir) == "" {
 		return Entry{}, errors.New("compose catalog is unavailable without a settings path")
 	}
@@ -247,6 +256,8 @@ func SaveStack(dir, name, note, sourceSystem string, sourcePaths []string, files
 }
 
 func ReplaceStack(dir, id, note, sourceSystem string, sourcePaths []string, files []FileContent) (Entry, error) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	if !validID(id) {
 		return Entry{}, invalidIDError(id)
 	}
@@ -332,6 +343,8 @@ func ReplaceStack(dir, id, note, sourceSystem string, sourcePaths []string, file
 }
 
 func DuplicateAsDraft(dir, id string) (Entry, error) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	if !validID(id) {
 		return Entry{}, invalidIDError(id)
 	}
@@ -469,6 +482,8 @@ func SetStatus(dir, id, status string) error {
 }
 
 func Rename(dir, id, name string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("catalog entry name is required")
@@ -488,6 +503,8 @@ func Rename(dir, id, name string) error {
 }
 
 func Delete(dir, id string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	if !validID(id) {
 		return invalidIDError(id)
 	}
@@ -643,7 +660,15 @@ func writeIndex(dir string, entries []Entry) error {
 		return err
 	}
 	data = append(data, '\n')
-	return os.WriteFile(filepath.Join(dir, indexFileName), data, 0o600)
+	// Renamed into place so a concurrent Load never reads half an index.
+	path := filepath.Join(dir, indexFileName)
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
 var validIDPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -681,6 +706,8 @@ func findEntry(dir, id string) (Entry, bool, error) {
 }
 
 func updateEntry(dir, id string, update func(*Entry) error) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	entries, err := Load(dir)
 	if err != nil {
 		return err

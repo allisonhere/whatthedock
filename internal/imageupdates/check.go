@@ -1,6 +1,8 @@
 // Package imageupdates checks and deploys Docker image updates independently of
-// the terminal UI. Docker configuration IDs and registry manifest digests have
-// different meanings even though they share the same digest syntax.
+// the terminal UI. A daemon's image ID is the configuration digest in Docker's
+// classic store and Podman, but a manifest or index digest in Docker's
+// containerd store, so IDs are compared with a registry image through
+// registry.Manifest, never directly.
 package imageupdates
 
 import (
@@ -55,8 +57,12 @@ type Inventory struct {
 	RunningVersion     string
 	LocallyBuilt       bool
 	RunningID, LocalID digest.Digest
-	RepoDigests        []string
-	Platform           oci.Platform
+	// RunningManifest is the platform manifest the container runs, when the
+	// daemon reports one (containerd image store). An index digest changes
+	// when any platform is rebuilt; this only when this platform is.
+	RunningManifest digest.Digest
+	RepoDigests     []string
+	Platform        oci.Platform
 }
 
 type Source interface {
@@ -216,11 +222,11 @@ func (c *Checker) checkOne(ctx context.Context, container domain.Container, poli
 	}
 	result.Remote, result.Checked = entry.manifest, entry.checked
 	switch {
-	case result.RunningID == result.Remote.Configuration:
+	case result.Remote.Matches(result.RunningID), result.Remote.Matches(inv.RunningManifest):
 		result.State = Current
 	case policy.Digests[ref.RepositoryName()+"@"+result.Remote.PlatformManifest.String()]:
 		result.State, result.Ignore = Ignored, "Digest"
-	case result.LocalID == result.Remote.Configuration || c.hasLocalImage(ctx, result.Remote.Configuration):
+	case result.Remote.Matches(result.LocalID) || c.hasLocalImage(ctx, result.Remote):
 		result.State = Downloaded
 	default:
 		result.State = Available
@@ -278,11 +284,33 @@ func manifestKey(ref registry.Reference, platform oci.Platform) cacheKey {
 	return cacheKey{ref.String(), platform.OS, platform.Architecture, variant, platform.OSVersion}
 }
 
-func (c *Checker) hasLocalImage(ctx context.Context, id digest.Digest) bool {
-	local, ok := c.source.(interface {
-		EnsureImage(context.Context, string, digest.Digest) error
-	})
-	return ok && id.Validate() == nil && local.EnsureImage(ctx, id.String(), id) == nil
+func (c *Checker) hasLocalImage(ctx context.Context, remote registry.Manifest) bool {
+	local, ok := c.source.(imageEnsurer)
+	if !ok {
+		return false
+	}
+	_, found := localImage(ctx, local, remote, "")
+	return found
+}
+
+type imageEnsurer interface {
+	EnsureImage(context.Context, string, digest.Digest) error
+}
+
+// localImage returns the ID the daemon knows the approved image by. ref is
+// where to look for it; empty looks it up by the ID itself. The index digest
+// isn't tried: it can resolve to another platform.
+func localImage(ctx context.Context, daemon imageEnsurer, approved registry.Manifest, ref string) (digest.Digest, bool) {
+	for _, id := range approved.ImageIDs() {
+		lookup := ref
+		if lookup == "" {
+			lookup = id.String()
+		}
+		if id.Validate() == nil && daemon.EnsureImage(ctx, lookup, id) == nil {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // ContainerPolicyKey is the "<system>/<container>" form used by the

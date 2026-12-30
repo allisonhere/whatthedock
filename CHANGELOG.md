@@ -5,6 +5,8 @@ only re-cut a build are folded into the nearest entry.
 
 ## [Unreleased]
 
+## [0.1.46] - 2026-12-30
+
 ### Added
 - Vulnerability scanning: `V` on a container scans its image with Trivy (when
   installed; it says how to install it when not) and lists findings most
@@ -69,6 +71,61 @@ only re-cut a build are folded into the nearest entry.
   asks first.
 - Systems overlay: refreshing (`r`) or reopening it while a check was still
   running could show the older check's result.
+- Switching systems while something was still running could apply it to the
+  wrong host: a late `sudo` prompt could shut down or reboot the new system,
+  and late image, network and volume lists or paste checks were shown for it.
+- A new SSH system could reuse the tunnel of a deleted one and control the old
+  host. Tunnel sockets now belong to one exact SSH endpoint and live in a
+  private directory. Sockets of other users are refused.
+- Replicate, restart policy and resource limits apply to the container the
+  dialog was opened for, even if the list changes meanwhile. Changing the
+  restart policy keeps the retry limit, and the CPU and memory editors start
+  from the current values.
+- Editing or replicating a standalone container keeps the original until the
+  new one has stayed up for a few seconds or passed its health check, and goes
+  back to it otherwise.
+- File browser: **replace** keeps the original until the new copy is complete,
+  so a failed or cancelled copy no longer loses it. Copying or moving a folder
+  onto itself through a link or bind mount no longer deletes it. A backslash in
+  a file name is no longer treated as a folder separator, which could overwrite
+  another file. Rename acts on the file it was opened for.
+- Compose: choosing another file in the form could write the first file's
+  content into it. Saving a whole local stack now makes a backup first, as it
+  already did over SSH. Deleting a service reports an error, and changes
+  nothing, when its file can't be read. A dropped SSH connection is no longer
+  taken for a missing file.
+- Compose: editing one environment variable leaves the others alone, with their
+  comments. Variables inherited from the host (`TOKEN:` without a value) stay
+  inherited instead of becoming empty.
+- Compose Catalog: entries belong to one system, so saving a stack no longer
+  replaces another host's entry with the same path. Files keep Compose's order,
+  so an override file is no longer applied before its base file. Saving a stack
+  over SSH no longer freezes the screen, and a late Git result no longer closes
+  an open editor.
+- Image Updates: with Docker's containerd image store, current images were
+  shown as outdated and updates failed. Containers attached with `docker
+  network connect` were blocked as having a static address. MAC addresses are
+  kept.
+- Image Updates: recovery checks that the original container really is back,
+  including its name, restart policy and running state. An interrupted manual
+  rollback can be recovered from History.
+- `whatthedock watch` finishes or undoes a replacement in progress before it
+  stops. Run `whatthedock install-service` again so systemd allows time for it.
+  It also reports a stopped local daemon as unreachable instead of connected.
+- Vulnerability scans of SSH systems ask the registry for the platform that is
+  running, not always `linux/amd64`. With a severity filter on, `Enter` and `r`
+  act on the highlighted image.
+- Logs of a stopped container could miss their last lines, and refreshing Stats
+  or reopening the Dashboard added another polling loop each time.
+- Settings are saved atomically, so an interrupted save can't damage them.
+- Security: a saved AI key is only sent to the provider, or custom host, it was
+  entered for. Registry logins are only sent to the registry or its known token
+  server when listing tags; a self-hosted registry with its token server on
+  another host is now listed anonymously. Webhook addresses are left out of
+  error messages, and control codes in container labels no longer reach the
+  terminal.
+- The install script verifies the download and checks that it runs before it
+  replaces an installed version.
 
 ## [0.1.41] - 2026-12-14
 

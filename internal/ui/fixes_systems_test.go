@@ -26,15 +26,72 @@ func TestAddSystemPicksAnIDNoSystemUses(t *testing.T) {
 	}
 }
 
-// A socket owned by another system counts as taken even under a different ID.
-func TestAddSystemAvoidsASocketAnotherSystemOwns(t *testing.T) {
+// addSystem saves a new SSH system for host through the form's own handlers.
+func addSystem(t *testing.T, model *Model, host string) config.System {
+	t.Helper()
+	model.startAddSystem()
+	model.systemDraft.SSHHost = host
+	model.saveSystemDraft()
+	if model.statusErr {
+		t.Fatalf("saving %s failed: %s", host, model.status)
+	}
+	return model.systems[model.systemsCursor]
+}
+
+// A deleted system's tunnel keeps running. The next system gets its number
+// back, and used to get its socket too — sending Docker actions to the old
+// host.
+func TestAddSystemNeverGetsADeletedSystemsSocket(t *testing.T) {
+	model := testModel()
+	first := addSystem(t, &model, "old-host")
+	model.deleteCurrentSystem()
+	second := addSystem(t, &model, "new-host")
+	if second.ID != first.ID {
+		t.Fatalf("second system ID = %q, want the recycled %q", second.ID, first.ID)
+	}
+	if second.LocalSocket == "" || second.LocalSocket == first.LocalSocket {
+		t.Fatalf("new system socket = %q, old system's = %q, want a different one", second.LocalSocket, first.LocalSocket)
+	}
+
+	// Two live systems never share one either.
+	if third := addSystem(t, &model, "new-host"); third.LocalSocket == second.LocalSocket {
+		t.Fatalf("systems %q and %q share socket %q", second.ID, third.ID, third.LocalSocket)
+	}
+}
+
+// A rejected save must not pin a socket chosen for the rejected endpoint.
+func TestRejectedDraftDoesNotFixTheSocket(t *testing.T) {
 	model := testModel()
 	model.startAddSystem()
-	first := model.systemDraft
-	model.systems = append(model.systems, config.System{ID: "renamed", Name: "r", Kind: "ssh", SSHHost: "h", LocalSocket: first.LocalSocket})
-	model.startAddSystem()
-	if model.systemDraft.LocalSocket == first.LocalSocket || model.systemDraft.ID == first.ID {
-		t.Fatalf("new system %q reuses socket %q owned by another system", model.systemDraft.ID, first.LocalSocket)
+	model.saveSystemDraft() // no host yet
+	if !model.statusErr || model.systemDraft.LocalSocket != "" {
+		t.Fatalf("err = %v, socket = %q, want a rejected draft with no socket", model.statusErr, model.systemDraft.LocalSocket)
+	}
+}
+
+// Editing the host, directly or by way of a local system, moves off the
+// socket whose tunnel still leads to the previous host.
+func TestEditingASystemsEndpointChangesItsSocket(t *testing.T) {
+	model := testModel()
+	before := addSystem(t, &model, "old-host")
+
+	model.startEditSystem()
+	model.systemDraft.SSHHost = "new-host"
+	model.saveSystemDraft()
+	edited := model.systems[model.systemsCursor]
+	if edited.LocalSocket == before.LocalSocket {
+		t.Fatalf("edited system kept socket %q", before.LocalSocket)
+	}
+
+	model.startEditSystem()
+	model.toggleSystemKind()
+	model.saveSystemDraft()
+	model.startEditSystem()
+	model.toggleSystemKind()
+	model.systemDraft.SSHHost = "third-host"
+	model.saveSystemDraft()
+	if got := model.systems[model.systemsCursor].LocalSocket; got == edited.LocalSocket {
+		t.Fatalf("system kept socket %q after a detour through local", got)
 	}
 }
 

@@ -123,3 +123,29 @@ func TestDesktopUsesNotifySend(t *testing.T) {
 		t.Fatalf("args = %q, want %q", args, want)
 	}
 }
+
+// The URL is the credential for Slack- and Discord-style webhooks and for
+// ntfy topics, and these errors end up in the log.
+func TestErrorsNeverContainTheURL(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close() // refuses connections from here on
+	ctx := context.Background()
+	errs := map[string]error{
+		"webhook send":    webhook{url: srv.URL + "/s3cret"}.Send(ctx, Message{}),
+		"ntfy send":       ntfy{server: srv.URL + "/s3cret/", topic: "t"}.Send(ctx, Message{}),
+		"webhook request": webhook{url: "http://host/s3cret\x7f"}.Send(ctx, Message{}),
+	}
+	for name, cfg := range map[string]Config{
+		"unparseable webhook": {WebhookURL: "https://host/s3cret\x7f"},
+		"webhook scheme":      {WebhookURL: "ftp://host/s3cret"},
+		"unparseable ntfy":    {NtfyURL: "https://host/s3cret\x7f"},
+		"ntfy without topic":  {NtfyURL: "https://s3cret@host/"},
+	} {
+		_, errs[name] = New(cfg)
+	}
+	for name, err := range errs {
+		if err == nil || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: err = %v, want an error without the URL", name, err)
+		}
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	oci "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 func load(t *testing.T, name string) Report {
@@ -158,6 +160,7 @@ func TestTargets(t *testing.T) {
 		ID:          "sha256:aaa",
 		Name:        "ghcr.io/acme/web:1.2",
 		RepoDigests: []string{"mirror.example/acme/web@sha256:111", "ghcr.io/acme/web@sha256:222", "bogus"},
+		Platform:    "linux/arm64",
 	}
 	local := Targets(img, Where{DockerHost: "unix:///run/docker.sock"})
 	if len(local) != 1 || local[0].Source != SourceDaemon || local[0].Ref != "sha256:aaa" || local[0].DockerHost != "unix:///run/docker.sock" {
@@ -175,6 +178,9 @@ func TestTargets(t *testing.T) {
 	}
 	if remote[0].Ref != "ghcr.io/acme/web@sha256:222" || remote[0].Username != "me" || remote[0].Source != SourceRegistry {
 		t.Fatalf("first %+v", remote[0])
+	}
+	if remote[0].Platform != "linux/arm64" || remote[0].ConfigID != img.ID {
+		t.Fatalf("first platform or configuration %+v", remote[0])
 	}
 	if remote[1].Ref != "mirror.example/acme/web@sha256:111" || remote[1].Username != "" {
 		t.Fatalf("second %+v", remote[1])
@@ -367,5 +373,55 @@ func TestUpdateTarget(t *testing.T) {
 	}
 	if _, ok := UpdateTarget("ghcr.io/acme/web", "", "sha256:bbb", "", nil); ok {
 		t.Fatal("no digest should not be scannable")
+	}
+}
+
+func TestTargetsNeedAPlatformAndAKnownConfiguration(t *testing.T) {
+	index := "sha256:" + strings.Repeat("a", 64)
+	where := Where{Remote: true}
+	// A containerd store's image ID is the digest the registry knows it by.
+	img := Image{ID: index, Name: "nginx", RepoDigests: []string{"nginx@" + index}, Platform: "linux/arm64"}
+	if targets := Targets(img, where); len(targets) != 2 || targets[0].Source != SourceRegistry || targets[0].ConfigID != "" {
+		t.Fatalf("containerd image: %+v", targets)
+	}
+	img.Platform = ""
+	if targets := Targets(img, where); len(targets) != 1 || targets[0].Source != SourceDaemon {
+		t.Fatalf("unknown platform: %+v", targets)
+	}
+}
+
+func TestPlatformName(t *testing.T) {
+	for want, p := range map[string]oci.Platform{
+		"linux/amd64":  {OS: "linux", Architecture: "amd64"},
+		"linux/arm64":  {OS: "linux", Architecture: "arm64", Variant: "v8"},
+		"linux/arm/v7": {OS: "linux", Architecture: "arm", Variant: "v7"},
+		"":             {OS: "linux"},
+	} {
+		if got := PlatformName(p); got != want {
+			t.Errorf("PlatformName(%+v) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+func TestRegistryScanAsksForPlatformAndRejectsAnotherImage(t *testing.T) {
+	report, _ := filepath.Abs(filepath.Join("testdata", "trivy-alpine.json"))
+	tr, log := fakeTrivy(t, report)
+	const reported = "sha256:1ee6c31b82039c826580f846927c8a7150b5a7f828225f033abbef92b2e9c10a"
+	target := Target{Ref: "nginx@sha256:1", Source: SourceRegistry, ImageID: "sha256:running", Platform: "linux/arm64", ConfigID: "sha256:running"}
+	fallback := Target{Ref: "sha256:running", Source: SourceDaemon, ImageID: "sha256:running", ConfigID: "sha256:running"}
+	if _, err := tr.Scan(t.Context(), target, nil); err == nil {
+		t.Fatal("another platform's report was accepted for the running image")
+	}
+	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "--platform\nlinux/arm64\n") {
+		t.Fatalf("args:\n%s", got)
+	}
+	if r, err := ScanImage(t.Context(), tr, []Target{target, fallback}, nil); err != nil || r.Source != string(SourceDaemon) {
+		t.Fatalf("no daemon fallback: %+v %v", r, err)
+	}
+	for _, config := range []string{reported, ""} {
+		target.ConfigID = config
+		if r, err := tr.Scan(t.Context(), target, nil); err != nil || r.ImageID != "sha256:running" {
+			t.Fatalf("configuration %q: %+v %v", config, r, err)
+		}
 	}
 }

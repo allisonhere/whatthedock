@@ -9,6 +9,16 @@ set -eu
 
 repo="allisonhere/whatthedock"
 
+# The release signing key: releasePublicKeyHex in internal/update/verify.go,
+# as the base64 body of a PEM public key.
+public_key="MCowBQYDK2VwAyEAHfftUd6j13ycnN2mtpgG6sdDjKK3j0x+Dtbnn824dEc="
+
+# fail stops the install. Any version already installed is still in place.
+fail() {
+	echo "install: $1" >&2
+	exit 1
+}
+
 os=$(uname -s)
 case "$os" in
 	Linux) os=linux ;;
@@ -45,27 +55,78 @@ if [ -z "$tag" ]; then
 fi
 
 asset="whatthedock-$tag-$os-$arch"
-url="https://github.com/$repo/releases/download/$tag/$asset"
+release_url="https://github.com/$repo/releases/download/$tag"
 
 install_dir=${INSTALL_DIR:-/usr/local/bin}
 if [ ! -w "$install_dir" ] && [ -z "${INSTALL_DIR:-}" ]; then
 	install_dir="$HOME/.local/bin"
-	mkdir -p "$install_dir"
 fi
+mkdir -p "$install_dir" || fail "could not create $install_dir"
 
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+# The new binary is staged next to the one it replaces, so the final mv is an
+# atomic rename and nothing touches a working install until the download has
+# been checked.
+staged=
+work=
+cleanup() {
+	[ -z "$staged" ] || rm -f "$staged"
+	[ -z "$work" ] || rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+work=$(mktemp -d) || fail "could not create a temporary directory"
+staged=$(mktemp "$install_dir/.whatthedock.XXXXXX") || fail "cannot write to $install_dir"
 
 echo "install: downloading $asset ($tag)..." >&2
-if ! curl -fsSL -o "$tmp" "$url"; then
-	echo "install: no release asset for $os/$arch at $url" >&2
-	echo "install: this platform may not be published for $tag yet" >&2
-	exit 1
+if ! curl -fsSL -o "$staged" "$release_url/$asset"; then
+	echo "install: could not download $release_url/$asset" >&2
+	fail "$os/$arch may not be published for $tag yet"
 fi
 
-chmod +x "$tmp"
-mv "$tmp" "$install_dir/whatthedock"
-trap - EXIT
+# Every release binary has a raw ed25519 signature. Only OpenSSL 3 and later
+# can check one from a shell; LibreSSL (macOS) and OpenSSL 1.x can't, so there
+# the published checksum at least catches a damaged download.
+checksum=
+if command -v sha256sum >/dev/null 2>&1; then
+	checksum="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+	checksum="shasum -a 256"
+fi
+case "$(openssl version 2>/dev/null || true)" in
+	"OpenSSL "[3-9].*)
+		curl -fsSL -o "$work/sig" "$release_url/$asset.sig" ||
+			fail "could not download the signature for $asset"
+		printf '%s\n' "-----BEGIN PUBLIC KEY-----" "$public_key" "-----END PUBLIC KEY-----" >"$work/key.pem"
+		openssl pkeyutl -verify -pubin -inkey "$work/key.pem" -rawin -in "$staged" -sigfile "$work/sig" >/dev/null 2>&1 ||
+			fail "the signature of $asset does not match; not installing it"
+		echo "install: signature verified" >&2
+		;;
+	*)
+		if [ -n "$checksum" ]; then
+			curl -fsSL -o "$work/sums" "$release_url/whatthedock-$tag-checksums.txt" ||
+				fail "could not download the checksums for $tag"
+			want=$(awk -v name="$asset" '$2 == name { print $1 }' "$work/sums")
+			got=$($checksum <"$staged" | awk '{ print $1 }')
+			if [ -z "$want" ] || [ "$want" != "$got" ]; then
+				fail "the checksum of $asset does not match; not installing it"
+			fi
+			echo "install: checksum verified (checking the signature needs OpenSSL 3 or later)" >&2
+		else
+			echo "install: warning: no OpenSSL 3 or sha256 tool found; the download was not verified" >&2
+		fi
+		;;
+esac
+
+# stdin is redirected because under "curl | sh" it is the rest of this script.
+chmod 755 "$staged"
+version=$("$staged" --version </dev/null) || version=
+case "$version" in
+	"whatthedock $tag" | "whatthedock $tag "*) ;;
+	*) fail "the downloaded binary does not run on this system; not installing it" ;;
+esac
+
+mv -f "$staged" "$install_dir/whatthedock" || fail "could not replace $install_dir/whatthedock"
+staged=
 
 echo "install: installed whatthedock $tag to $install_dir/whatthedock" >&2
 case ":$PATH:" in
@@ -81,4 +142,4 @@ if [ "$os" = linux ] && grep -aq 'whatthedock install-desktop' "$install_dir/wha
 		echo "install: could not add the launcher entry (whatthedock itself is installed)" >&2
 fi
 
-"$install_dir/whatthedock" --version
+echo "$version"

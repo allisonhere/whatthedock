@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/events"
@@ -1034,11 +1035,23 @@ func composeFromLabels(labels map[string]string) domain.ComposeRef {
 		files = original
 	}
 	return domain.ComposeRef{
-		Project:         labels[domain.LabelComposeProject],
-		Service:         labels[domain.LabelComposeService],
-		ContainerNumber: labels[domain.LabelComposeContainerNo],
-		ConfigFiles:     files,
+		Project:         stripControl(labels[domain.LabelComposeProject]),
+		Service:         stripControl(labels[domain.LabelComposeService]),
+		ContainerNumber: stripControl(labels[domain.LabelComposeContainerNo]),
+		ConfigFiles:     stripControl(files),
 	}
+}
+
+// stripControl drops control characters. Any image can set Compose's labels,
+// and these values are shown all over the UI; Compose never writes one with
+// a control character itself.
+func stripControl(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, value)
 }
 
 func normalizeState(state string) domain.ContainerState {

@@ -205,8 +205,9 @@ func TestGitPickerImportsChosenFileAndRemovesClone(t *testing.T) {
 	}
 	model := testModel()
 	model.catalogDir = t.TempDir()
+	model.overlay, model.composeCuratorMode = overlayComposeCuration, composeCuratorGit
 
-	updated, _ := model.handleComposeGitCloneMsg(composeGitCloneMsg{dir: clone, files: []string{"a/compose.yml", "b/docker-compose.yaml"}})
+	updated, _ := model.handleComposeGitCloneMsg(composeGitCloneMsg{origin: model.curatorOrigin(), dir: clone, files: []string{"a/compose.yml", "b/docker-compose.yaml"}})
 	m := updated.(Model)
 	if m.composeCuratorMode != composeCuratorGitPick || len(m.composeGitFiles) != 2 {
 		t.Fatalf("mode=%v files=%v, want the picker with two files", m.composeCuratorMode, m.composeGitFiles)
@@ -228,7 +229,9 @@ func TestGitPickerImportsChosenFileAndRemovesClone(t *testing.T) {
 
 func TestGitCloneWithNoComposeFilesIsAnError(t *testing.T) {
 	clone := t.TempDir()
-	updated, _ := testModel().handleComposeGitCloneMsg(composeGitCloneMsg{dir: clone})
+	model := testModel()
+	model.overlay, model.composeCuratorMode = overlayComposeCuration, composeCuratorGit
+	updated, _ := model.handleComposeGitCloneMsg(composeGitCloneMsg{origin: model.curatorOrigin(), dir: clone})
 	m := updated.(Model)
 	if m.composeCuratorErr == "" || m.composeCuratorMode != composeCuratorList {
 		t.Fatalf("err=%q mode=%v, want an error back at the list", m.composeCuratorErr, m.composeCuratorMode)

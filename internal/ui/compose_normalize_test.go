@@ -37,10 +37,10 @@ func TestNormalizeComposeVolumesHandlesShortAndLong(t *testing.T) {
 }
 
 // TestNormalizeComposeEnvironmentNullIsNotEmpty guards the pass-through
-// shape ("environment:\n  FOO:") from decoding to the literal "FOO=<nil>".
+// shape ("environment:\n  FOO:") from decoding to the literal "FOO=<nil>", or to the empty "FOO=".
 func TestNormalizeComposeEnvironmentNullIsNotEmpty(t *testing.T) {
 	got := normalizeComposeEnvironment(map[string]interface{}{"FOO": nil, "BAR": "baz"})
-	want := []string{"BAR=baz", "FOO="}
+	want := []string{"BAR=baz", "FOO"} // inherited, not set to ""
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("normalizeComposeEnvironment() = %#v, want %#v", got, want)
 	}

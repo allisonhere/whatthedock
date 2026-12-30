@@ -27,6 +27,7 @@ const (
 
 	filesListTimeout = 15 * time.Second
 	filesOpTimeout   = 30 * time.Minute // a big directory over SSH takes a while
+	filesSwapTimeout = 2 * time.Minute  // renames in one folder, then deleting the original
 	filesPreviewMax  = 1 << 20
 	filesEditMax     = 4 << 20
 )
@@ -90,6 +91,10 @@ type filesPrompt struct {
 	old   string // the entry being renamed
 	pane  int
 	title string
+	// fs and dir are where a rename, new folder or new file happens, fixed
+	// when the prompt opens: a listing can move the pane while it's open.
+	fs  files.FS
+	dir string
 	// items and recursive belong to the chmod/chown prompts: what to
 	// change, and whether a folder's contents change too (Tab toggles it
 	// when any item is a folder).
@@ -133,6 +138,12 @@ type filesOp struct {
 	resolution []filesResolution
 	ask        int // index of the conflict being asked about
 	reload     [2]bool
+	// trash is what a replace couldn't delete from dst; a retry as root
+	// deletes it first.
+	trash []string
+	// placed is the destination name of an item that was copied but whose
+	// source couldn't be removed; a retry only removes the source.
+	placed string
 }
 
 func (op *filesOp) verb() string {
@@ -498,7 +509,10 @@ func (m Model) applyFilesListed(msg filesListedMsg) Model {
 }
 
 func friendlyFilesError(err error) string {
+	var leftover *filesLeftoverError
 	switch {
+	case errors.As(err, &leftover):
+		return friendlyFilesError(leftover.err) + "; " + leftover.note
 	case errors.Is(err, files.ErrExists):
 		return err.Error()
 	case files.IsNotExist(err):
@@ -556,7 +570,6 @@ func (s filesState) panesShowing(f files.FS) [2]bool {
 func (m Model) filesSubmitPrompt() (Model, tea.Cmd) {
 	prompt := m.filesUI.prompt
 	m.filesUI.prompt = filesPrompt{}
-	pane := m.filesUI.panes[prompt.pane]
 	text := strings.TrimSpace(prompt.text)
 	switch prompt.kind {
 	case filesPromptChmod, filesPromptChown:
@@ -581,14 +594,14 @@ func (m Model) filesSubmitPrompt() (Model, tea.Cmd) {
 		m.status, m.statusErr = "a name can't contain / or be . or ..", true
 		return m, nil
 	}
-	f, target := pane.fs, pane.fs.Join(pane.dir, text)
+	f, target := prompt.fs, prompt.fs.Join(prompt.dir, text)
 	reload := m.filesUI.panesShowing(f)
 	switch prompt.kind {
 	case filesPromptRename:
 		if text == prompt.old {
 			return m, nil
 		}
-		from := f.Join(pane.dir, prompt.old)
+		from := f.Join(prompt.dir, prompt.old)
 		return m, m.filesSimpleCmd("rename "+prompt.old+" → "+text, f, reload, text, func(ctx context.Context, g files.FS) error {
 			return g.Rename(ctx, from, target)
 		})
@@ -686,15 +699,42 @@ func (m Model) filesStartOp(op *filesOp) (Model, tea.Cmd) {
 		op.exists = make([]bool, len(op.items))
 		op.samePath = make([]bool, len(op.items))
 		op.resolution = make([]filesResolution, len(op.items))
+		// Within one side, compare real locations: the destination can be
+		// reached through a symlink to the source's own folder. Folders are
+		// resolved once each, as that is several round trips in a container.
+		realDirs := map[string]string{}
+		realPath := func(dir, name string) (string, error) {
+			if _, ok := realDirs[dir]; !ok {
+				resolved, err := op.src.RealPath(ctx, dir)
+				if err != nil {
+					return "", err
+				}
+				realDirs[dir] = resolved
+			}
+			return op.src.Join(realDirs[dir], name), nil
+		}
 		for i, item := range op.items {
 			dstPath := op.dst.Join(op.dstDir, item.name)
-			if op.sameFS() && dstPath == item.src {
-				op.samePath[i] = true
-				op.exists[i] = true
-				continue
-			}
-			if op.sameFS() && item.isDir && strings.HasPrefix(dstPath+"/", item.src+"/") {
-				return filesPlanMsg{epoch: epoch, err: fmt.Errorf("can't %s %s into itself", op.verb(), item.name)}
+			if op.sameFS() {
+				// The item itself may be a link and isn't followed.
+				src, err := realPath(op.src.Parent(item.src), op.src.Base(item.src))
+				if err != nil {
+					return filesPlanMsg{epoch: epoch, err: fmt.Errorf("%s %s: %w", op.verb(), item.name, err)}
+				}
+				dst, err := realPath(op.dstDir, item.name)
+				if err != nil {
+					return filesPlanMsg{epoch: epoch, err: fmt.Errorf("%s %s: %w", op.verb(), item.name, err)}
+				}
+				// Replacing a folder that holds the source would delete the
+				// source too, so that counts as the same path.
+				if files.Within(op.src, src, dst) {
+					op.samePath[i] = true
+					op.exists[i] = true
+					continue
+				}
+				if item.isDir && files.Within(op.src, dst, src) {
+					return filesPlanMsg{epoch: epoch, err: fmt.Errorf("can't %s %s into itself", op.verb(), item.name)}
+				}
 			}
 			op.exists[i] = files.Exists(ctx, op.dst, dstPath)
 		}
@@ -758,7 +798,7 @@ func (m Model) filesRunOpFrom(op *filesOp, start int) (Model, tea.Cmd) {
 			work++
 		}
 	}
-	if work == 0 {
+	if work == 0 && len(op.trash) == 0 {
 		m.status, m.statusErr = op.verb()+": nothing to do", false
 		return m, nil
 	}
@@ -804,6 +844,12 @@ func (op *filesOp) asRoot() (*filesOp, bool) {
 // the index of the item that failed.
 func runFilesOp(ctx context.Context, op *filesOp, progress *filesProgress, start int) (string, int, error) {
 	focus := ""
+	for len(op.trash) > 0 {
+		if err := op.dst.Remove(ctx, op.trash[0]); err != nil && !files.IsNotExist(err) {
+			return focus, start, err
+		}
+		op.trash = op.trash[1:]
+	}
 	total := 0
 	for i, r := range op.resolution {
 		if r != filesSkip && i >= start {
@@ -821,49 +867,186 @@ func runFilesOp(ctx context.Context, op *filesOp, progress *filesProgress, start
 		if res == filesKeepBoth {
 			name = files.KeepBothName(ctx, op.dst, op.dstDir, name)
 		}
-		dstPath := op.dst.Join(op.dstDir, name)
 		progress.label.Store(fmt.Sprintf("%s %s (%d/%d)", op.verb(), item.name, n, total))
 		progress.done.Store(0)
 		progress.total.Store(-1)
-		if res == filesReplace {
-			if err := filesReplaceExisting(ctx, op, dstPath); err != nil && !files.IsNotExist(err) {
-				return focus, i, fmt.Errorf("%s: %w", item.name, err)
+		// place puts the item in the destination folder as name.
+		place := func(name string) error {
+			switch {
+			case op.moveInPlace():
+				return op.src.Rename(ctx, item.src, op.dst.Join(op.dstDir, name))
+			case op.sameFS():
+				return op.src.Copy(ctx, item.src, op.dst.Join(op.dstDir, name))
 			}
-		}
-		var err error
-		switch {
-		case op.sameFS() && op.kind == filesOpMove:
-			err = op.src.Rename(ctx, item.src, dstPath)
-		case op.sameFS():
-			err = op.src.Copy(ctx, item.src, dstPath)
-		default:
-			err = files.Transfer(ctx, op.src, item.src, op.dst, op.dstDir, name, func(p files.Progress) {
+			return files.Transfer(ctx, op.src, item.src, op.dst, op.dstDir, name, func(p files.Progress) {
 				progress.done.Store(p.Done)
 				progress.total.Store(p.Total)
 			})
-			if err == nil && op.kind == filesOpMove {
-				err = op.src.Remove(ctx, item.src)
+		}
+		var placed bool
+		var err error
+		if op.placed != "" {
+			name, op.placed, placed = op.placed, "", true
+		} else if res == filesReplace {
+			placed, err = filesReplaceExisting(ctx, op, item, name, place)
+		} else {
+			err = place(name)
+			placed = err == nil
+		}
+		if placed && op.kind == filesOpMove && !op.sameFS() {
+			if removeErr := filesRemoveMoved(ctx, op, item, op.dst.Join(op.dstDir, name)); removeErr != nil {
+				op.placed = name
+				var leftover *filesLeftoverError
+				if errors.As(err, &leftover) {
+					removeErr = &filesLeftoverError{removeErr, leftover.note}
+				}
+				return focus, i, fmt.Errorf("%s: %w", item.name, removeErr)
 			}
 		}
-		if err != nil {
-			return focus, i, fmt.Errorf("%s: %w", item.name, err)
+		if placed {
+			focus = name
 		}
-		focus = name
+		if err != nil {
+			failed := i
+			if placed {
+				failed++ // only the replaced original is left to delete
+			}
+			return focus, failed, fmt.Errorf("%s: %w", item.name, err)
+		}
 	}
 	return focus, -1, nil
 }
 
-// filesReplaceExisting clears the destination before a replace. Across
-// sides, a destination that can't delete still gets the transfer written
-// over it (files overwritten, folders merged).
-func filesReplaceExisting(ctx context.Context, op *filesOp, dstPath string) error {
-	if op.dst.Caps().Modify {
-		return op.dst.Remove(ctx, dstPath)
+// moveInPlace reports a move that renames within one side.
+func (op *filesOp) moveInPlace() bool { return op.sameFS() && op.kind == filesOpMove }
+
+// filesLeftoverError is a failed replace that left a file behind; note tells
+// the user where.
+type filesLeftoverError struct {
+	err  error
+	note string
+}
+
+func (e *filesLeftoverError) Error() string { return e.err.Error() + "; " + e.note }
+func (e *filesLeftoverError) Unwrap() error { return e.err }
+
+// filesReplaceExisting puts item in place of what's at name. The new copy
+// arrives under a temporary name beside it and is swapped in only once it is
+// complete, so a failure or a cancel leaves the original where it was.
+// placed reports that the swap happened, even if err is set because the
+// original couldn't be deleted afterwards.
+//
+// Across sides, a destination that can't rename or delete gets the transfer
+// written over it instead (files overwritten, folders merged).
+func filesReplaceExisting(ctx context.Context, op *filesOp, item filesItem, name string, place func(string) error) (placed bool, err error) {
+	dst := op.dst
+	if caps := dst.Caps(); !caps.Modify {
+		if op.sameFS() {
+			return false, fmt.Errorf("replace: %w (%s)", files.ErrUnsupported, caps.Reason)
+		}
+		err := place(name)
+		return err == nil, err
 	}
-	if op.sameFS() {
-		return fmt.Errorf("replace: %w (%s)", files.ErrUnsupported, op.dst.Caps().Reason)
+	temp := fmt.Sprintf(".whatthedock-%x", time.Now().UnixNano())
+	target := dst.Join(op.dstDir, name)
+	staged, old := dst.Join(op.dstDir, temp+".new"), dst.Join(op.dstDir, temp+".old")
+
+	err = place(temp + ".new")
+	if err == nil {
+		err = ctx.Err()
+	}
+	// The swap and any undoing finish even when the operation is cancelled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), filesSwapTimeout)
+	defer cancel()
+	if err != nil {
+		return false, filesDropStaged(ctx, op, item, staged, err)
+	}
+	err = dst.Rename(ctx, target, old)
+	hadOld := err == nil
+	if files.IsNotExist(err) {
+		err = nil // deleted meanwhile: nothing to keep
+	}
+	// A bind mount can show one folder on both sides. If moving the original
+	// aside took the source with it, they are the same file.
+	if hadOld && !op.moveInPlace() && !files.Exists(ctx, op.src, item.src) {
+		err = errors.New("the source and the destination are the same file, or one holds the other")
+	}
+	if err == nil {
+		if err = dst.Rename(ctx, staged, target); err != nil {
+			err = filesUndoRename(ctx, dst, staged, target, err)
+		}
+	}
+	if err != nil {
+		err = filesUndoRename(ctx, dst, target, old, err)
+		return false, filesDropStaged(ctx, op, item, staged, err)
+	}
+	if hadOld {
+		if err := dst.Remove(ctx, old); err != nil && !files.IsNotExist(err) {
+			op.trash = append(op.trash, old)
+			return true, &filesLeftoverError{err, "replaced, but the old copy is still at " + old}
+		}
+	}
+	return true, nil
+}
+
+// filesRemoveMoved deletes item's source once its copy is at target on the
+// other side. A bind mount can put target inside the source, where deleting
+// one deletes both, so the source is first renamed aside: if the copy goes
+// with it, the source is put back. After any failure the source is at its own
+// name again, so a retry as root can start over.
+func filesRemoveMoved(ctx context.Context, op *filesOp, item filesItem, target string) error {
+	const kept = "the copy is complete, but the source was not removed"
+	if err := ctx.Err(); err != nil {
+		return &filesLeftoverError{err, kept}
+	}
+	aside := op.src.Join(op.src.Parent(item.src), fmt.Sprintf(".whatthedock-%x.moved", time.Now().UnixNano()))
+	undo := func(cause error) error {
+		undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), filesSwapTimeout)
+		defer cancel()
+		return filesUndoRename(undoCtx, op.src, item.src, aside, cause)
+	}
+	swapCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), filesSwapTimeout)
+	defer cancel()
+	if err := op.src.Rename(swapCtx, item.src, aside); err != nil {
+		return &filesLeftoverError{undo(err), kept}
+	}
+	// Not files.Exists: a check that fails must not count as a safe copy.
+	if _, err := op.dst.Stat(swapCtx, target); files.IsNotExist(err) {
+		return undo(errors.New("can't move a folder into itself: both sides show the same folder; the source was kept, with a copy inside it"))
+	} else if err != nil {
+		return &filesLeftoverError{undo(err), "couldn't check the copy, so the source was not removed"}
+	}
+	if err := op.src.Remove(ctx, aside); err != nil && !files.IsNotExist(err) {
+		return &filesLeftoverError{undo(err), "the copy is complete, but the source was not fully removed"}
 	}
 	return nil
+}
+
+// filesDropStaged clears the temporary copy after a failed replace: a
+// renamed source goes back where it was, a copy is deleted.
+func filesDropStaged(ctx context.Context, op *filesOp, item filesItem, staged string, cause error) error {
+	if op.moveInPlace() {
+		return filesUndoRename(ctx, op.src, item.src, staged, cause)
+	}
+	if err := op.dst.Remove(ctx, staged); err != nil && !files.IsNotExist(err) {
+		op.trash = append(op.trash, staged)
+		return &filesLeftoverError{cause, "an unfinished copy is still at " + staged}
+	}
+	return cause
+}
+
+// filesUndoRename makes sure from is back after from → to failed or has to be
+// reverted. When both exist the rename stopped partway through a copy across
+// devices, and which one is complete isn't known: both are kept, and the
+// error says where without offering a retry.
+func filesUndoRename(ctx context.Context, f files.FS, from, to string, cause error) error {
+	if !files.Exists(ctx, f, to) {
+		return cause
+	}
+	if !files.Exists(ctx, f, from) && f.Rename(ctx, to, from) == nil {
+		return cause
+	}
+	return &filesLeftoverError{errors.New(friendlyFilesError(cause)), "check " + to + " for the contents of " + from}
 }
 
 func (m Model) applyFilesOpDone(msg filesOpDoneMsg) (Model, tea.Cmd) {

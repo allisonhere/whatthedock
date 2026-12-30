@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -197,6 +198,247 @@ func composeVolumeShort(item *yaml.Node) string {
 	return ""
 }
 
+// mergeEnvironment applies set (each "NAME=value", or a bare "NAME" to inherit
+// it from the host) and remove (names) to a service's environment. Every other
+// variable keeps its own node, so its form, quoting, comments and inherited
+// (null) values survive, in a map as well as in a list.
+func mergeEnvironment(service *yaml.Node, set, remove []string) {
+	effective := effectiveMappingValue(service, "environment")
+	present := environmentEntries(effective)
+	pending := map[string]string{}
+	var order []string
+	for _, entry := range set {
+		name := envName(entry)
+		if current, ok := present[name]; ok && current == entry {
+			continue
+		}
+		if _, ok := pending[name]; !ok {
+			order = append(order, name)
+		}
+		pending[name] = entry
+	}
+	dropped := map[string]bool{}
+	for _, name := range remove {
+		if _, ok := present[name]; ok {
+			dropped[name] = true
+		}
+	}
+	if len(order) == 0 && len(dropped) == 0 {
+		return
+	}
+
+	env := resolveYAMLAlias(effective)
+	switch {
+	case env == nil || (env.Kind != yaml.MappingNode && env.Kind != yaml.SequenceNode):
+		env = &yaml.Node{Kind: yaml.SequenceNode}
+	case env != findMappingValue(service, "environment"):
+		// Shared through an anchor: other services keep the original.
+		env = cloneYAML(env)
+	}
+	if env.Kind == yaml.MappingNode {
+		mergeEnvironmentMap(env, pending, order, dropped)
+	} else {
+		mergeEnvironmentList(env, pending, order, dropped)
+	}
+
+	if len(env.Content) == 0 {
+		env = nil
+		for _, merged := range mergedYAMLMaps(service) {
+			if effectiveMappingValue(merged, "environment") != nil {
+				// Without the key, the merged-in environment would return.
+				env = &yaml.Node{Kind: yaml.SequenceNode}
+			}
+		}
+	}
+	for i := 0; i+1 < len(service.Content); i += 2 {
+		if service.Content[i].Value == "environment" {
+			if env == nil {
+				service.Content = slices.Delete(service.Content, i, i+2)
+			} else {
+				service.Content[i+1] = env
+			}
+			return
+		}
+	}
+	if env != nil {
+		service.Content = append(service.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "environment"}, env)
+	}
+}
+
+func mergeEnvironmentMap(env *yaml.Node, pending map[string]string, order []string, dropped map[string]bool) {
+	for _, merged := range mergedYAMLMaps(env) {
+		pairs := effectiveMappingPairs(merged)
+		for i := 0; i < len(pairs); i += 2 {
+			if dropped[pairs[i].Value] {
+				// "<<" can't leave out one variable, so spell them all out.
+				flat := effectiveMappingPairs(env)
+				for j := range flat {
+					flat[j] = cloneYAML(flat[j])
+				}
+				env.Content = flat
+				break
+			}
+		}
+	}
+	kept := env.Content[:0:0]
+	for i := 0; i+1 < len(env.Content); i += 2 {
+		key, value := env.Content[i], env.Content[i+1]
+		name := strings.TrimSpace(key.Value)
+		if dropped[name] {
+			continue
+		}
+		if entry, ok := pending[name]; ok {
+			setEnvironmentValue(value, entry)
+			delete(pending, name)
+		}
+		kept = append(kept, key, value)
+	}
+	for _, name := range order {
+		if entry, ok := pending[name]; ok {
+			value := &yaml.Node{}
+			setEnvironmentValue(value, entry)
+			kept = append(kept, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, value)
+		}
+	}
+	env.Content = kept
+}
+
+func mergeEnvironmentList(env *yaml.Node, pending map[string]string, order []string, dropped map[string]bool) {
+	written := map[string]bool{}
+	kept := env.Content[:0:0]
+	for _, item := range env.Content {
+		scalar := resolveYAMLAlias(item)
+		if scalar == nil || scalar.Kind != yaml.ScalarNode {
+			kept = append(kept, item)
+			continue
+		}
+		name := envName(scalar.Value)
+		if dropped[name] || written[name] {
+			continue
+		}
+		if entry, ok := pending[name]; ok {
+			setYAMLScalar(item, "!!str", entry)
+			written[name] = true
+		}
+		kept = append(kept, item)
+	}
+	for _, name := range order {
+		if !written[name] {
+			kept = append(kept, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: pending[name]})
+		}
+	}
+	env.Content = kept
+}
+
+func setEnvironmentValue(node *yaml.Node, entry string) {
+	if _, value, ok := strings.Cut(entry, "="); ok {
+		setYAMLScalar(node, "!!str", value)
+	} else {
+		setYAMLScalar(node, "!!null", "")
+	}
+}
+
+// setYAMLScalar turns node into a scalar in place, keeping its comments, its
+// anchor and, for strings, its quotes.
+func setYAMLScalar(node *yaml.Node, tag, value string) {
+	var style yaml.Style
+	if tag == "!!str" && node.Kind == yaml.ScalarNode {
+		style = node.Style & (yaml.DoubleQuotedStyle | yaml.SingleQuotedStyle)
+	}
+	*node = yaml.Node{
+		Kind: yaml.ScalarNode, Tag: tag, Value: value, Style: style, Anchor: node.Anchor,
+		HeadComment: node.HeadComment, LineComment: node.LineComment, FootComment: node.FootComment,
+	}
+}
+
+// environmentEntries is an environment node's variables by name, worded the
+// way the form shows them.
+func environmentEntries(node *yaml.Node) map[string]string {
+	if node == nil {
+		return nil
+	}
+	var value interface{}
+	if node.Decode(&value) != nil {
+		return nil
+	}
+	return envByName(normalizeComposeEnvironment(value))
+}
+
+func envByName(entries []string) map[string]string {
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		out[envName(entry)] = entry
+	}
+	return out
+}
+
+func resolveYAMLAlias(node *yaml.Node) *yaml.Node {
+	for node != nil && node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	return node
+}
+
+// cloneYAML copies node without its anchors, which must stay unique.
+func cloneYAML(node *yaml.Node) *yaml.Node {
+	out := *node
+	if out.Kind != yaml.AliasNode {
+		out.Anchor = ""
+	}
+	out.Content = make([]*yaml.Node, len(node.Content))
+	for i, child := range node.Content {
+		out.Content[i] = cloneYAML(child)
+	}
+	return &out
+}
+
+// mergedYAMLMaps is the mappings node pulls in with "<<", highest precedence
+// first.
+func mergedYAMLMaps(node *yaml.Node) []*yaml.Node {
+	var out []*yaml.Node
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Tag != "!!merge" {
+			continue
+		}
+		value := resolveYAMLAlias(node.Content[i+1])
+		sources := []*yaml.Node{value}
+		if value.Kind == yaml.SequenceNode {
+			sources = value.Content
+		}
+		for _, source := range sources {
+			if source = resolveYAMLAlias(source); source.Kind == yaml.MappingNode {
+				out = append(out, source)
+			}
+		}
+	}
+	return out
+}
+
+// effectiveMappingPairs is node's keys and values with "<<" merges applied.
+func effectiveMappingPairs(node *yaml.Node) []*yaml.Node {
+	seen := map[string]bool{}
+	var pairs []*yaml.Node
+	var walk func(*yaml.Node)
+	walk = func(mapping *yaml.Node) {
+		for i := 0; i+1 < len(mapping.Content); i += 2 {
+			key := mapping.Content[i]
+			if key.Tag != "!!merge" && !seen[key.Value] {
+				seen[key.Value] = true
+				pairs = append(pairs, key, mapping.Content[i+1])
+			}
+		}
+		for _, merged := range mergedYAMLMaps(mapping) {
+			walk(merged)
+		}
+	}
+	walk(node)
+	return pairs
+}
+
+func effectiveMappingValue(node *yaml.Node, key string) *yaml.Node {
+	return findMappingValue(&yaml.Node{Content: effectiveMappingPairs(node)}, key)
+}
+
 func scalarSequence(values []string) *yaml.Node {
 	seq := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, v := range values {
@@ -229,10 +471,8 @@ const (
 // (networks, depends_on, labels, build, ...), every other service, and the
 // rest of the document (comments, key order) exactly as it was. Only the
 // specific value lines being replaced can lose an inline comment of their
-// own; nothing else is touched. Environment is always written back as a list
-// of "KEY=value" strings regardless of whether it was previously a list or a
-// map — both are valid Compose syntax, so this is a formatting choice, not a
-// semantic one.
+// own; nothing else is touched. Environment is merged variable by variable
+// (see mergeEnvironment).
 func mergeComposeServiceFields(base []byte, service string, fields composeOverrideService, changed composeFieldSet) ([]byte, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(base, &root); err != nil {
@@ -262,7 +502,25 @@ func mergeComposeServiceFields(base []byte, service string, fields composeOverri
 		setMappingEntries(value, "volumes", normalizeComposeVolumes(fields.Volumes), composeVolumeShort)
 	}
 	if changed&composeFieldEnvironment != 0 {
-		setMappingList(value, "environment", normalizeComposeEnvironment(fields.Environment))
+		set := normalizeComposeEnvironment(fields.Environment)
+		wanted := envByName(set)
+		var loaded map[string]string
+		if fields.LoadedEnvironment == nil {
+			loaded = environmentEntries(effectiveMappingValue(value, "environment"))
+		} else {
+			loaded = envByName(fields.LoadedEnvironment)
+			set = slices.DeleteFunc(set, func(entry string) bool {
+				before, ok := loaded[envName(entry)]
+				return ok && before == entry
+			})
+		}
+		var remove []string
+		for name := range loaded {
+			if _, ok := wanted[name]; !ok {
+				remove = append(remove, name)
+			}
+		}
+		mergeEnvironment(value, set, remove)
 	}
 	return encodeComposeYAML(&root)
 }

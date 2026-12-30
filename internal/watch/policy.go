@@ -86,6 +86,10 @@ func (w *systemWatcher) applyUpdatePolicy(ctx context.Context, provider app.Prov
 		} else {
 			v = w.judge(ctx, plan, scanner, info, where, digests[plan.Check.RunningID.String()], ignored)
 		}
+		if ctx.Err() != nil {
+			// The scans were interrupted; that isn't a reason to hold.
+			return nil
+		}
 		key := "hold/" + w.system.ID + "/" + planLabel(plan)
 		if !v.hold {
 			w.state.forget(key)
@@ -124,7 +128,7 @@ func (w *systemWatcher) judge(ctx context.Context, plan imageupdates.Plan, scann
 	}
 
 	scanCurrent := func(ctx context.Context) (vulnscan.Report, error) {
-		img := vulnscan.Image{ID: runningID, Name: plan.Check.OriginalReference, RepoDigests: repoDigests}
+		img := vulnscan.Image{ID: runningID, Name: plan.Check.OriginalReference, RepoDigests: repoDigests, Platform: vulnscan.PlatformName(plan.Check.Platform)}
 		return vulnscan.ScanImage(ctx, scanner, vulnscan.Targets(img, where), nil)
 	}
 	// The candidate is scanned only as the exact digest that would be

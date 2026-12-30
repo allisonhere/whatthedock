@@ -60,6 +60,7 @@ func importedEntry(t *testing.T, url, file string) (Model, catalog.Entry) {
 	t.Helper()
 	m := testModel()
 	m.catalogDir = t.TempDir()
+	m.overlay, m.composeCuratorMode = overlayComposeCuration, composeCuratorGit
 
 	cloned := runCmd(t, m.cloneComposeGitRepoCmd(url)).(composeGitCloneMsg)
 	if cloned.err != nil {
@@ -187,7 +188,7 @@ func TestGitUpdateReportsAFileRemovedUpstream(t *testing.T) {
 }
 
 func TestGitUpdateRejectsAnEscapingRecordedPath(t *testing.T) {
-	msg := runCmd(t, gitUpdateCheckCmd(catalog.Entry{ID: "x", Name: "x", GitURL: "file:///nonexistent", GitFile: "../../etc/passwd"})).(composeGitUpdateMsg)
+	msg := runCmd(t, gitUpdateCheckCmd(catalog.Entry{ID: "x", Name: "x", GitURL: "file:///nonexistent", GitFile: "../../etc/passwd"}, curatorOrigin{})).(composeGitUpdateMsg)
 	if msg.err == nil || !strings.Contains(msg.err.Error(), "unsafe file path") {
 		t.Fatalf("err = %v, want an unsafe-path refusal before any clone", msg.err)
 	}

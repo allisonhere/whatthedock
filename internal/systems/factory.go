@@ -274,13 +274,24 @@ func isSocket(path string) bool {
 	return info.Mode()&os.ModeSocket != 0
 }
 
-// isLiveSocket reports whether path is a unix socket with something actually
+// ownedByCurrentUser is a seam: a test can't create another user's socket.
+var ownedByCurrentUser = config.OwnedByCurrentUser
+
+// ForeignSocket reports whether path is a socket belonging to another user.
+// Whoever owns a tunnel socket sees and controls every Docker request sent
+// through it, so one is never used.
+func ForeignSocket(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode()&os.ModeSocket != 0 && !ownedByCurrentUser(info)
+}
+
+// isLiveSocket reports whether path is this user's unix socket with something
 // listening on it. A dead SSH tunnel (killed process, network drop, machine
 // sleep/wake) leaves the socket file behind with its mode bit intact, so a
 // mode-only check like isSocket treats a stale file as an active tunnel and
 // SSHCommandArgs never re-establishes it. Dialing catches that case.
 func isLiveSocket(path string) bool {
-	if !isSocket(path) {
+	if !isSocket(path) || ForeignSocket(path) {
 		return false
 	}
 	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
@@ -307,6 +318,12 @@ func IsLiveSocket(path string) bool {
 // and the native keychain tunnel (dialKeychainTunnel) — the exact same
 // stale-socket handling either way.
 func prepareLocalSocket(path string) (live bool, err error) {
+	dir := filepath.Dir(path)
+	if dir == config.TunnelSocketDir() {
+		if err := ensurePrivateDir(dir); err != nil {
+			return false, err
+		}
+	}
 	info, err := os.Lstat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("inspect tunnel socket: %w", err)
@@ -315,6 +332,9 @@ func prepareLocalSocket(path string) (live bool, err error) {
 		if info.Mode()&os.ModeSocket == 0 {
 			return false, fmt.Errorf("refusing to replace non-socket path %q", path)
 		}
+		if !ownedByCurrentUser(info) {
+			return false, fmt.Errorf("refusing tunnel socket %q: it belongs to another user", path)
+		}
 		if isLiveSocket(path) {
 			return true, nil
 		}
@@ -322,10 +342,29 @@ func prepareLocalSocket(path string) (live bool, err error) {
 			return false, fmt.Errorf("remove stale tunnel socket: %w", err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, err
 	}
 	return false, nil
+}
+
+// ensurePrivateDir creates dir, or checks that an existing one belongs to
+// this user, and keeps other users out of it.
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !ownedByCurrentUser(info) {
+		return fmt.Errorf("refusing tunnel socket directory %q: it is not a directory owned by you", dir)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return os.Chmod(dir, 0o700)
+	}
+	return nil
 }
 
 func runCommand(ctx context.Context, name string, args ...string) error {

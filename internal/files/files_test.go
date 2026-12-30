@@ -64,6 +64,71 @@ func TestExtractRefusesEntriesOutsideTheDestination(t *testing.T) {
 	}
 }
 
+func TestExtractKeepsABackslashInAFileName(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("a backslash separates paths here")
+	}
+	root := t.TempDir()
+	archive := makeTar(t,
+		tarEntry{name: "logs/", typ: tar.TypeDir},
+		tarEntry{name: "logs/old.txt", typ: tar.TypeReg, data: "nested"},
+		tarEntry{name: `logs\old.txt`, typ: tar.TypeReg, data: "literal"},
+	)
+	if err := extractTo(ctx(t), root, archive); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"logs/old.txt": "nested", `logs\old.txt`: "literal"} {
+		if data, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(data) != want {
+			t.Fatalf("%s = %q, %v, want %q", name, data, err, want)
+		}
+	}
+	for _, name := range []string{`logs\old.txt`, `..\evil`, `C:\evil`} {
+		if got, err := cleanArchiveNameFor(name, '\\'); err == nil {
+			t.Fatalf("%q became %q where a backslash separates paths, want it refused", name, got)
+		}
+	}
+}
+
+func TestRealPathResolvesLinkedFolders(t *testing.T) {
+	c := ctx(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "data", "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("data", filepath.Join(home, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	mem := NewMemFS("web", "/")
+	mem.MkdirAll("/srv/data/logs")
+	mem.Symlink("data", "/srv/alias")
+	mem.Symlink("/srv/alias", "/top")
+	mem.Symlink("/loop", "/loop")
+	container, _ := toolsContainer(t, mem, nil)
+	for _, tc := range []struct {
+		fs      FS
+		p, want string
+	}{
+		{NewLocalFS(home), filepath.Join(home, "alias", "logs"), filepath.Join(home, "data", "logs")},
+		{mem, "/srv/data/logs", "/srv/data/logs"},
+		{mem, "/top/logs", "/srv/data/logs"},
+		{container, "/top/logs", "/srv/data/logs"},
+		{container, "/", "/"},
+	} {
+		if got, err := tc.fs.RealPath(c, tc.p); err != nil || got != tc.want {
+			t.Fatalf("%T %s = %q, %v, want %q", tc.fs, tc.p, got, err, tc.want)
+		}
+	}
+	if _, err := mem.RealPath(c, "/loop"); err == nil {
+		t.Fatal("a symlink loop resolved")
+	}
+	if _, err := mem.RealPath(c, "/missing"); !IsNotExist(err) {
+		t.Fatalf("missing path err = %v, want not-exist", err)
+	}
+}
+
 func TestExtractNeverWritesThroughASymlink(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	archive := makeTar(t,

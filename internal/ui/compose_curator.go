@@ -33,14 +33,61 @@ type composeStackEntry struct {
 	SystemName  string
 }
 
+// curatorOrigin is where in the curator a command was started. Its result may
+// change the screen only while the user is still there (see curatorStillAt).
+type curatorOrigin struct {
+	epoch, session uint64
+	mode           composeCuratorMode
+}
+
+func (m Model) curatorOrigin() curatorOrigin {
+	return curatorOrigin{epoch: m.systemEpoch, session: m.composeCuratorSession, mode: m.composeCuratorMode}
+}
+
+func (m Model) curatorStillAt(origin curatorOrigin) bool {
+	return m.overlay == overlayComposeCuration && m.curatorOrigin() == origin
+}
+
+// reportLateCuratorResult tells the user about a result that arrived after
+// they moved on, without touching what they are doing now.
+func (m *Model) reportLateCuratorResult(text string, failed bool) {
+	if m.overlay == overlayComposeCuration {
+		m.composeCuratorMessage = text
+	} else {
+		m.status, m.statusErr = text, failed
+	}
+}
+
+// reportLateCatalogEntry is reportLateCuratorResult for a new catalog entry,
+// which also has to appear in the list.
+func (m *Model) reportLateCatalogEntry(text string, err error) {
+	if err != nil {
+		m.reportLateCuratorResult("adding to the catalog failed: "+err.Error(), true)
+		return
+	}
+	if m.overlay == overlayComposeCuration {
+		m.reloadComposeCurationInPlace()
+	}
+	m.reportLateCuratorResult(text, false)
+}
+
 type composeLibraryOpenMsg struct {
-	entry catalog.Entry
-	err   error
+	origin curatorOrigin
+	entry  catalog.Entry
+	err    error
+}
+
+// composeStackSaveMsg is the result of saveCurrentComposeStack.
+type composeStackSaveMsg struct {
+	epoch, session uint64
+	entry          catalog.Entry
+	err            error
 }
 
 type composeCatalogImportMsg struct {
-	entry catalog.Entry
-	err   error
+	origin curatorOrigin
+	entry  catalog.Entry
+	err    error
 }
 
 type composeCatalogBrowseMsg struct {
@@ -50,10 +97,11 @@ type composeCatalogBrowseMsg struct {
 }
 
 type composeGitCloneMsg struct {
-	dir   string
-	files []string
-	url   string
-	err   error
+	origin curatorOrigin
+	dir    string
+	files  []string
+	url    string
+	err    error
 }
 
 var composeFilesCommand = runDockerComposeFiles
@@ -68,6 +116,8 @@ func (m Model) openComposeCuration() (tea.Model, tea.Cmd) {
 	m.composeCuratorFilter = ""
 	m.composeCuratorMessage = ""
 	m.composeCuratorErr = ""
+	m.composeCuratorSession++
+	m.composeCuratorSaving = false
 	m.composeCuratorEdit = ""
 	m.composeCuratorEditCursor = 0
 	m.composeDeployConflicts = nil
@@ -85,7 +135,7 @@ func (m *Model) reloadComposeCuration() {
 		if entries, err := catalog.Load(m.catalogDir); err == nil {
 			m.composeCatalogEntries = entries
 			for _, running := range m.composeRunning {
-				if entry, ok := matchingCatalogEntry(entries, running.SourcePaths); ok {
+				if entry, ok := matchingCatalogEntry(entries, running); ok {
 					_ = catalog.TouchSeen(m.catalogDir, entry.ID)
 				}
 			}
@@ -98,24 +148,32 @@ func (m *Model) reloadComposeCuration() {
 	m.composeCuratorCursor = clamp(m.composeCuratorCursor, 0, max(0, len(m.composeCuratorRows())-1))
 }
 
+// reloadComposeCurationInPlace reloads without moving the cursor to another
+// row, for results that arrive while the user is doing something else.
+func (m *Model) reloadComposeCurationInPlace() {
+	running, onRunning := m.currentComposeRunning()
+	entry, onEntry := m.currentComposeCatalogEntry()
+	m.reloadComposeCuration()
+	if onEntry {
+		m.selectComposeCatalogEntry(entry.ID)
+	}
+	if onRunning {
+		for i, row := range m.composeCuratorRows() {
+			if stack, ok := row.(composeStackEntry); ok && stack.Project == running.Project {
+				m.composeCuratorCursor = i
+			}
+		}
+	}
+}
+
 func composeStacksFromSnapshot(snapshot domain.Snapshot, system config.System) []composeStackEntry {
 	var out []composeStackEntry
 	for _, project := range snapshot.Projects {
-		paths := map[string]bool{}
 		services := make([]string, 0, len(project.Services))
 		for _, service := range project.Services {
 			services = append(services, service.Name)
-			for _, ctr := range service.Containers {
-				for _, file := range splitComposeConfigFiles(ctr.Compose.ConfigFiles) {
-					paths[file] = true
-				}
-			}
 		}
-		sourcePaths := make([]string, 0, len(paths))
-		for file := range paths {
-			sourcePaths = append(sourcePaths, file)
-		}
-		sort.Strings(sourcePaths)
+		sourcePaths := projectComposeFiles(project)
 		sort.Strings(services)
 		if len(sourcePaths) == 0 {
 			continue
@@ -132,19 +190,39 @@ func composeStacksFromSnapshot(snapshot domain.Snapshot, system config.System) [
 	return out
 }
 
-func matchingCatalogEntry(entries []catalog.Entry, sourcePaths []string) (catalog.Entry, bool) {
+// matchingCatalogEntry finds the catalog entry saved from stack: same system
+// and the same set of Compose files (older entries stored them sorted). When a
+// stack has gained or lost a file, an entry with its project name that shares
+// a file still counts. Stacks that merely have a file in common don't match.
+//
+// An entry without a source system came from a URL, a Git repository or an
+// older import. Its host is unknown, so it never matches: saving a stack adds
+// a new entry rather than risk replacing another host's.
+func matchingCatalogEntry(entries []catalog.Entry, stack composeStackEntry) (catalog.Entry, bool) {
 	wanted := map[string]bool{}
-	for _, file := range sourcePaths {
+	for _, file := range stack.SourcePaths {
 		wanted[file] = true
 	}
+	var relayered catalog.Entry
+	found := false
 	for _, entry := range entries {
+		if entry.SourceSystem == "" || entry.SourceSystem != stack.SystemID {
+			continue
+		}
+		shared := 0
 		for _, file := range entry.SourcePaths {
 			if wanted[file] {
-				return entry, true
+				shared++
 			}
 		}
+		if shared > 0 && shared == len(wanted) && shared == len(entry.SourcePaths) {
+			return entry, true
+		}
+		if shared > 0 && !found && entry.Name == stack.Project {
+			relayered, found = entry, true
+		}
 	}
-	return catalog.Entry{}, false
+	return relayered, found
 }
 
 func (m Model) composeCuratorRows() []any {
@@ -452,7 +530,7 @@ func (m Model) handleComposeCuratorAddSourceKey(msg tea.KeyMsg) (tea.Model, tea.
 		}
 		m.composeCuratorMessage = "adding compose file..."
 		m.composeCuratorErr = ""
-		return m, composeCatalogImportCmd(m.catalogDir, m.activeSystemConfig(), source)
+		return m, composeCatalogImportCmd(m.curatorOrigin(), m.catalogDir, m.activeSystemConfig(), source)
 	case "left":
 		m.composeCuratorEditCursor = max(0, m.composeCuratorEditCursor-1)
 	case "right":
@@ -504,7 +582,7 @@ func (m Model) handleComposeCuratorBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd
 		}
 		m.composeCuratorMessage = "adding " + entry.Name + "..."
 		m.composeCuratorErr = ""
-		return m, composeCatalogImportCmd(m.catalogDir, m.activeSystemConfig(), entry.Path)
+		return m, composeCatalogImportCmd(m.curatorOrigin(), m.catalogDir, m.activeSystemConfig(), entry.Path)
 	}
 	return m, nil
 }
@@ -662,29 +740,50 @@ func (m Model) saveCurrentComposeStack(note string) (tea.Model, tea.Cmd) {
 		m.composeCuratorErr = "no running compose stack selected"
 		return m, nil
 	}
-	files, err := m.captureComposeFiles(stack)
-	if err != nil {
-		m.composeCuratorErr = err.Error()
+	if m.composeCuratorSaving {
+		m.composeCuratorErr = "another stack is still being saved"
 		return m, nil
 	}
-	entries, err := catalog.Load(m.catalogDir)
-	if err != nil {
-		m.composeCuratorErr = err.Error()
-		return m, nil
-	}
-	var entry catalog.Entry
-	if existing, ok := matchingCatalogEntry(entries, stack.SourcePaths); ok {
-		entry, err = catalog.ReplaceStack(m.catalogDir, existing.ID, note, stack.SystemID, stack.SourcePaths, files)
-	} else {
-		entry, err = catalog.SaveStack(m.catalogDir, stack.Project, note, stack.SystemID, stack.SourcePaths, files)
-	}
-	if err != nil {
-		m.composeCuratorErr = err.Error()
-		return m, nil
-	}
-	m.composeCuratorMessage = "saved compose entry " + entry.Name
+	m.composeCuratorSaving = true
+	m.composeCuratorMessage = "saving " + stack.Project + "…"
 	m.composeCuratorErr = ""
-	m.reloadComposeCuration()
+	catalogDir, system := m.catalogDir, m.activeSystemConfig()
+	msg := composeStackSaveMsg{epoch: m.systemEpoch, session: m.composeCuratorSession}
+	return m, func() tea.Msg {
+		msg.entry, msg.err = saveComposeStack(catalogDir, system, stack, note)
+		return msg
+	}
+}
+
+// saveComposeStack reads stack's files from system and stores them in the
+// catalog, replacing the entry saved from it before.
+func saveComposeStack(catalogDir string, system config.System, stack composeStackEntry, note string) (catalog.Entry, error) {
+	files, err := readComposeStackFiles(system, stack)
+	if err != nil {
+		return catalog.Entry{}, err
+	}
+	entries, err := catalog.Load(catalogDir)
+	if err != nil {
+		return catalog.Entry{}, err
+	}
+	if existing, ok := matchingCatalogEntry(entries, stack); ok {
+		return catalog.ReplaceStack(catalogDir, existing.ID, note, stack.SystemID, stack.SourcePaths, files)
+	}
+	return catalog.SaveStack(catalogDir, stack.Project, note, stack.SystemID, stack.SourcePaths, files)
+}
+
+func (m Model) handleComposeStackSaveMsg(msg composeStackSaveMsg) (tea.Model, tea.Cmd) {
+	if msg.epoch != m.systemEpoch || msg.session != m.composeCuratorSession || m.overlay != overlayComposeCuration {
+		return m, nil
+	}
+	m.composeCuratorSaving = false
+	if msg.err != nil {
+		m.composeCuratorErr = msg.err.Error()
+		return m, nil
+	}
+	m.composeCuratorErr = ""
+	m.composeCuratorMessage = "saved compose entry " + msg.entry.Name
+	m.reloadComposeCurationInPlace()
 	return m, nil
 }
 
@@ -703,11 +802,11 @@ func (m Model) openCurrentRunningInLibrary() (tea.Model, tea.Cmd) {
 		m.composeCuratorErr = err.Error()
 		return m, nil
 	}
-	entry, ok := matchingCatalogEntry(entries, stack.SourcePaths)
+	entry, ok := matchingCatalogEntry(entries, stack)
 	if !ok {
 		m.composeCuratorMessage = "opening " + stack.Project + " in library..."
 		m.composeCuratorErr = ""
-		return m, composeLibraryOpenCmd(m.catalogDir, m.activeSystemConfig(), stack)
+		return m, composeLibraryOpenCmd(m.curatorOrigin(), m.catalogDir, m.activeSystemConfig(), stack)
 	}
 	entry, ok, err = findComposeCatalogEntry(m.catalogDir, entry.ID)
 	if err != nil {
@@ -725,27 +824,22 @@ func (m Model) openCurrentRunningInLibrary() (tea.Model, tea.Cmd) {
 	return m.openComposeCatalogEditor(entry)
 }
 
-func composeLibraryOpenCmd(catalogDir string, system config.System, stack composeStackEntry) tea.Cmd {
+func composeLibraryOpenCmd(origin curatorOrigin, catalogDir string, system config.System, stack composeStackEntry) tea.Cmd {
 	return func() tea.Msg {
-		files := make([]catalog.FileContent, 0, len(stack.SourcePaths))
-		for i, sourcePath := range stack.SourcePaths {
-			content, err := readComposeFile(context.Background(), system, sourcePath)
-			if err != nil {
-				return composeLibraryOpenMsg{err: fmt.Errorf("read compose file %s: %w", sourcePath, err)}
-			}
-			files = append(files, catalog.FileContent{
-				Name:       composeCatalogFileName(sourcePath, i),
-				SourcePath: sourcePath,
-				Content:    content,
-				Primary:    i == 0,
-			})
+		files, err := readComposeStackFiles(system, stack)
+		if err != nil {
+			return composeLibraryOpenMsg{origin: origin, err: err}
 		}
 		entry, err := catalog.SaveStack(catalogDir, stack.Project, "", stack.SystemID, stack.SourcePaths, files)
-		return composeLibraryOpenMsg{entry: entry, err: err}
+		return composeLibraryOpenMsg{origin: origin, entry: entry, err: err}
 	}
 }
 
 func (m Model) handleComposeLibraryOpenMsg(msg composeLibraryOpenMsg) (tea.Model, tea.Cmd) {
+	if !m.curatorStillAt(msg.origin) {
+		m.reportLateCatalogEntry("saved compose entry "+msg.entry.Name, msg.err)
+		return m, nil
+	}
 	if msg.err != nil {
 		m.composeCuratorErr = msg.err.Error()
 		return m, nil
@@ -763,8 +857,7 @@ func (m Model) handleComposeLibraryOpenMsg(msg composeLibraryOpenMsg) (tea.Model
 	return m.openComposeCatalogEditor(msg.entry)
 }
 
-func (m Model) captureComposeFiles(stack composeStackEntry) ([]catalog.FileContent, error) {
-	system := m.activeSystemConfig()
+func readComposeStackFiles(system config.System, stack composeStackEntry) ([]catalog.FileContent, error) {
 	files := make([]catalog.FileContent, 0, len(stack.SourcePaths))
 	for i, sourcePath := range stack.SourcePaths {
 		content, err := readComposeFile(context.Background(), system, sourcePath)
@@ -821,6 +914,7 @@ func (m Model) loadCurrentComposeCatalogEntry() (tea.Model, tea.Cmd) {
 	draft.OverrideRawSet = true
 	draft.OverrideRawBase = true
 	draft.OverrideLoaded = true
+	draft.catalogLoaded = true
 	draft.loadFields(content)
 	m.openCreateOverlayWithDraft(draft)
 	m.status, m.statusErr = "loaded compose catalog entry "+entry.Name, false
@@ -852,7 +946,7 @@ func (m Model) createBlankComposeCatalogDraft() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	content := "services:\n  app:\n    image: nginx:latest\n"
-	entry, err := createComposeCatalogDraft(m.catalogDir, "New Compose draft", "", "", content)
+	entry, err := createComposeCatalogDraft(m.catalogDir, "New Compose draft", "", "", "", content)
 	if err != nil {
 		m.composeCuratorErr = err.Error()
 		return m, nil
@@ -879,10 +973,10 @@ func findComposeCatalogEntry(dir, id string) (catalog.Entry, bool, error) {
 	return catalog.Entry{}, false, nil
 }
 
-func composeCatalogImportCmd(catalogDir string, system config.System, source string) tea.Cmd {
+func composeCatalogImportCmd(origin curatorOrigin, catalogDir string, system config.System, source string) tea.Cmd {
 	return func() tea.Msg {
 		entry, err := importComposeCatalogDraft(context.Background(), catalogDir, system, source)
-		return composeCatalogImportMsg{entry: entry, err: err}
+		return composeCatalogImportMsg{origin: origin, entry: entry, err: err}
 	}
 }
 
@@ -898,11 +992,20 @@ func importComposeCatalogDraft(ctx context.Context, catalogDir string, system co
 	if err := lintComposeYAML(content); err != nil {
 		return catalog.Entry{}, err
 	}
-	return createComposeCatalogDraft(catalogDir, composeCatalogImportName(source), source, composeCatalogFileName(source, 0), content)
+	sourceSystem := system.ID
+	if isComposeSourceURL(source) {
+		sourceSystem = "" // a download belongs to no host
+	}
+	return createComposeCatalogDraft(catalogDir, composeCatalogImportName(source), sourceSystem, source, composeCatalogFileName(source, 0), content)
+}
+
+func isComposeSourceURL(source string) bool {
+	u, err := neturl.Parse(source)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https")
 }
 
 func readComposeCatalogSource(ctx context.Context, system config.System, source string) (string, error) {
-	if u, err := neturl.Parse(source); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+	if isComposeSourceURL(source) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
@@ -926,8 +1029,8 @@ func readComposeCatalogSource(ctx context.Context, system config.System, source 
 	return readComposeFile(ctx, system, source)
 }
 
-func createComposeCatalogDraft(catalogDir, name, sourcePath, fileName, content string) (catalog.Entry, error) {
-	entry, err := catalog.SaveStack(catalogDir, name, "", "", []string{sourcePath}, []catalog.FileContent{{
+func createComposeCatalogDraft(catalogDir, name, sourceSystem, sourcePath, fileName, content string) (catalog.Entry, error) {
+	entry, err := catalog.SaveStack(catalogDir, name, "", sourceSystem, []string{sourcePath}, []catalog.FileContent{{
 		Name:       fileName,
 		SourcePath: sourcePath,
 		Content:    content,
@@ -964,6 +1067,10 @@ func composeCatalogImportName(source string) string {
 }
 
 func (m Model) handleComposeCatalogImportMsg(msg composeCatalogImportMsg) (tea.Model, tea.Cmd) {
+	if !m.curatorStillAt(msg.origin) {
+		m.reportLateCatalogEntry("added draft "+msg.entry.Name, msg.err)
+		return m, nil
+	}
 	if msg.err != nil {
 		m.composeCuratorErr = msg.err.Error()
 		return m, nil
@@ -1614,7 +1721,7 @@ func composeEntryState(entry catalog.Entry, unused bool) string {
 
 func (m Model) composeCatalogEntryUnused(entry catalog.Entry) bool {
 	for _, running := range m.composeRunning {
-		if _, ok := matchingCatalogEntry([]catalog.Entry{entry}, running.SourcePaths); ok {
+		if _, ok := matchingCatalogEntry([]catalog.Entry{entry}, running); ok {
 			return false
 		}
 	}

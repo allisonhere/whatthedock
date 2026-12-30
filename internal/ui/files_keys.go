@@ -193,11 +193,11 @@ func (m Model) handleFilesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.status, m.statusErr = "rename: "+emptyAs(pane.fs.Caps().Reason, "not supported here"), true
 			return m, nil
 		}
-		s.prompt = filesPrompt{kind: filesPromptRename, text: entry.Name, old: entry.Name, pane: s.active, title: "rename " + entry.Name}
+		s.prompt = filesPrompt{kind: filesPromptRename, text: entry.Name, old: entry.Name, fs: pane.fs, dir: pane.dir, pane: s.active, title: "rename " + entry.Name}
 	case "n":
-		s.prompt = filesPrompt{kind: filesPromptMkdir, pane: s.active, title: "new folder in " + pane.dir}
+		s.prompt = filesPrompt{kind: filesPromptMkdir, fs: pane.fs, dir: pane.dir, pane: s.active, title: "new folder in " + pane.dir}
 	case "N":
-		s.prompt = filesPrompt{kind: filesPromptNewFile, pane: s.active, title: "new file in " + pane.dir}
+		s.prompt = filesPrompt{kind: filesPromptNewFile, fs: pane.fs, dir: pane.dir, pane: s.active, title: "new file in " + pane.dir}
 	case "delete":
 		items := s.targets(s.active)
 		if len(items) == 0 {

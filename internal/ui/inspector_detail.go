@@ -31,7 +31,7 @@ func (m Model) openInspectorDetail() (tea.Model, tea.Cmd) {
 	if editorVimMode {
 		ed.SetInputMode(ripple.ModeVim)
 	}
-	ed.SetValue(row.value)
+	ed.SetValue(displaySafe(row.value))
 	ed.Focus()
 	m.inspectorDetailLabel = row.label
 	m.inspectorDetailKind = row.valueKind

@@ -43,8 +43,9 @@ func (m Model) yankSelectedCmd(id domain.ResourceID) tea.Cmd {
 
 // pastePlanMsg carries the result of preparePastePlanCmd back into Update.
 type pastePlanMsg struct {
-	plan clipboard.PastePlan
-	err  error
+	epoch uint64
+	plan  clipboard.PastePlan
+	err   error
 }
 
 // preparePastePlanCmd is "P": runs clipboard.Plan against the *current*
@@ -55,10 +56,11 @@ type pastePlanMsg struct {
 // system. Never creates anything; opens overlayPaste once the result
 // lands (see the pastePlanMsg case in Update).
 func (m Model) preparePastePlanCmd() tea.Cmd {
+	epoch := m.systemEpoch
 	current, ok := m.clipboard.Current()
 	if !ok {
 		return func() tea.Msg {
-			return pastePlanMsg{err: errors.New("clipboard is empty — yank a container with y first")}
+			return pastePlanMsg{epoch: epoch, err: errors.New("clipboard is empty — yank a container with y first")}
 		}
 	}
 	provider := m.provider
@@ -68,10 +70,10 @@ func (m Model) preparePastePlanCmd() tea.Cmd {
 		defer cancel()
 		plan, err := clipboard.Plan(ctx, provider, current)
 		if err != nil {
-			return pastePlanMsg{err: err}
+			return pastePlanMsg{epoch: epoch, err: err}
 		}
 		appendBindPathConflicts(ctx, &plan, system)
-		return pastePlanMsg{plan: plan}
+		return pastePlanMsg{epoch: epoch, plan: plan}
 	}
 }
 
@@ -240,6 +242,7 @@ func pastePlanForDraftMounts(d createDraft) (clipboard.PastePlan, error) {
 // bindRedirectDoneMsg carries the result of redirectMissingBindMountsCmd
 // back into Update.
 type bindRedirectDoneMsg struct {
+	epoch      uint64
 	plan       clipboard.PastePlan
 	fromForm   bool
 	formMounts string
@@ -257,10 +260,10 @@ type bindRedirectDoneMsg struct {
 // whose directory creation fails is left blocking, with the failure
 // reason reported, rather than silently treated as redirected.
 func (m Model) redirectMissingBindMountsCmd(plan clipboard.PastePlan) tea.Cmd {
-	system := m.activeSystemConfig()
+	system, epoch := m.activeSystemConfig(), m.systemEpoch
 	if system.Kind == "demo" {
 		return func() tea.Msg {
-			return bindRedirectDoneMsg{err: errors.New("filesystem changes are unavailable in demo mode")}
+			return bindRedirectDoneMsg{epoch: epoch, err: errors.New("filesystem changes are unavailable in demo mode")}
 		}
 	}
 	formMounts := ""
@@ -273,7 +276,7 @@ func (m Model) redirectMissingBindMountsCmd(plan clipboard.PastePlan) tea.Cmd {
 		defer cancel()
 		home, err := homeDirOn(ctx, system)
 		if err != nil {
-			return bindRedirectDoneMsg{err: fmt.Errorf("resolving home directory on %s: %w", plan.TargetHost.Name, err)}
+			return bindRedirectDoneMsg{epoch: epoch, err: fmt.Errorf("resolving home directory on %s: %w", plan.TargetHost.Name, err)}
 		}
 		placeholders := map[string]string{}
 		var failed []string
@@ -296,7 +299,7 @@ func (m Model) redirectMissingBindMountsCmd(plan clipboard.PastePlan) tea.Cmd {
 			placeholders[mount.Destination] = placeholder
 		}
 		redirects := clipboard.RedirectMissingBindMounts(&plan, placeholders)
-		return bindRedirectDoneMsg{plan: plan, fromForm: fromForm, formMounts: formMounts, redirected: len(redirects), failed: failed}
+		return bindRedirectDoneMsg{epoch: epoch, plan: plan, fromForm: fromForm, formMounts: formMounts, redirected: len(redirects), failed: failed}
 	}
 }
 

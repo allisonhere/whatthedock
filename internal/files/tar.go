@@ -108,8 +108,17 @@ func renamePrefix(name, from, to string) string {
 // relative, or an error for anything that would land outside the
 // destination (absolute paths, "..").
 func cleanArchiveName(name string) (string, error) {
-	cleaned := path.Clean(strings.TrimPrefix(strings.ReplaceAll(name, "\\", "/"), "./"))
+	return cleanArchiveNameFor(name, filepath.Separator)
+}
+
+// cleanArchiveNameFor is cleanArchiveName for a given path separator. A
+// backslash is an ordinary character in a Unix file name; where it separates
+// paths, such a name can't be written as is and is refused.
+func cleanArchiveNameFor(name string, separator rune) (string, error) {
+	cleaned := path.Clean(strings.TrimPrefix(name, "./"))
 	switch {
+	case separator == '\\' && strings.ContainsRune(name, '\\'):
+		return "", fmt.Errorf("archive entry %q has a backslash in its name, which this system can't store", name)
 	case cleaned == "." || cleaned == "":
 		return "", nil
 	case path.IsAbs(cleaned), cleaned == "..", strings.HasPrefix(cleaned, "../"):

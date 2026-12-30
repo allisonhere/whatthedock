@@ -268,7 +268,10 @@ var applyComposeStackReplicate = defaultApplyComposeStackReplicate
 // recreates whatever changed: docker compose pull, then up -d, for the whole
 // project.
 func defaultApplyComposeStackReplicate(ctx context.Context, spec composeCreateSpec) error {
-	spec = withExistingOverrideOnly(ctx, spec)
+	spec, err := withExistingOverrideOnly(ctx, spec)
+	if err != nil {
+		return err
+	}
 	composeProgress(spec, "pulling "+spec.Project+"…")
 	if err := composeCommand(ctx, spec, "pull"); err != nil {
 		return err

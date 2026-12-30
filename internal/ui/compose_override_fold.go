@@ -111,8 +111,7 @@ func foldOverrideIntoBase(base []byte, service, overrideContent string) ([]byte,
 		setMappingEntries(value, "volumes", merged, composeVolumeShort)
 	}
 	if present&composeFieldEnvironment != 0 {
-		merged := layerEntries(normalizeComposeEnvironment(existing.Environment), normalizeComposeEnvironment(override.Environment), envName)
-		setMappingList(value, "environment", merged)
+		mergeEnvironment(value, normalizeComposeEnvironment(override.Environment), nil)
 	}
 	return encodeComposeYAML(&root)
 }
@@ -202,6 +201,7 @@ func mergeBaseFields(baseContent []byte, spec composeCreateSpec) ([]byte, error)
 	if !ok {
 		return nil, fmt.Errorf("could not read fields for service %q", spec.Service)
 	}
+	fields.LoadedEnvironment = spec.LoadedEnvironment
 	return mergeComposeServiceFields(baseContent, spec.Service, fields, spec.ChangedFields)
 }
 

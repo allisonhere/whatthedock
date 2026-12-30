@@ -159,10 +159,40 @@ func (w *systemWatcher) notify(ctx context.Context, kind string, msg notify.Mess
 	}
 }
 
+const (
+	firstBackoff = 5 * time.Second
+	pingTimeout  = 15 * time.Second
+	// steadySession is how long a session must last to count as a recovered
+	// connection. One that ends sooner keeps the backoff growing.
+	steadySession = time.Minute
+)
+
+// connect opens the system and checks that its daemon answers: a client for a
+// stopped daemon, or a tunnel to one, opens without an error.
+func (w *systemWatcher) connect(ctx context.Context) (app.Provider, error) {
+	provider, err := w.deps.Connect(ctx, w.system)
+	if err != nil {
+		return nil, err
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
+	defer cancel()
+	if err := provider.Ping(pingCtx); err != nil {
+		_ = provider.Close()
+		return nil, err
+	}
+	return provider, nil
+}
+
 func (w *systemWatcher) run(ctx context.Context) {
-	backoff := 5 * time.Second
+	backoff := firstBackoff
 	for ctx.Err() == nil {
-		provider, err := w.deps.Connect(ctx, w.system)
+		provider, err := w.connect(ctx)
+		if ctx.Err() != nil {
+			if err == nil {
+				_ = provider.Close()
+			}
+			return
+		}
 		if err != nil {
 			w.deps.Log("watch %s: connect: %v", w.system.Name, err)
 			if !w.unreachable {
@@ -175,9 +205,12 @@ func (w *systemWatcher) run(ctx context.Context) {
 				w.notify(ctx, "problem", notify.Message{Title: w.system.Name + " is reachable again"})
 			}
 			w.deps.Log("watch %s: connected", w.system.Name)
+			started := time.Now()
 			w.session(ctx, provider)
 			_ = provider.Close()
-			backoff = 5 * time.Second
+			if time.Since(started) >= steadySession {
+				backoff = firstBackoff
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -188,10 +221,17 @@ func (w *systemWatcher) run(ctx context.Context) {
 	}
 }
 
-// session follows one connection until its event stream ends.
+// session follows one connection until its event stream ends. It returns only
+// when its workers have: the caller closes the provider and may exit, which
+// must not happen in the middle of a deployment. Cancelling stops them except
+// for a replacement in progress, which the engine finishes or recovers.
 func (w *systemWatcher) session(ctx context.Context, provider app.Provider) {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
 	events, err := provider.Events(ctx)
 	if err != nil {
 		w.deps.Log("watch %s: events: %v", w.system.Name, err)
@@ -208,10 +248,10 @@ func (w *systemWatcher) session(ctx context.Context, provider app.Provider) {
 		if !checking.TryLock() {
 			return
 		}
-		go func() {
+		workers.Go(func() {
 			defer checking.Unlock()
 			w.checkImages(ctx, provider, check)
-		}()
+		})
 	}
 	// First check shortly after connecting, then on the configured interval
 	// (re-read each time, so Settings changes apply without a restart).
@@ -234,7 +274,7 @@ func (w *systemWatcher) session(ctx context.Context, provider app.Provider) {
 			alerts, verify := det.Observe(e)
 			w.sendAlerts(ctx, alerts)
 			if verify {
-				go func(e domain.ContainerEvent) {
+				workers.Go(func() {
 					select {
 					case <-ctx.Done():
 						return
@@ -247,7 +287,7 @@ func (w *systemWatcher) session(ctx context.Context, provider app.Provider) {
 					case verified <- dieResult{e, ctr, err}:
 					case <-ctx.Done():
 					}
-				}(e)
+				})
 			}
 		case result := <-verified:
 			// DieVerified runs here, on the session goroutine, because the
@@ -258,10 +298,10 @@ func (w *systemWatcher) session(ctx context.Context, provider app.Provider) {
 			nextCheck.Reset(w.settings().ImageUpdates.CheckInterval())
 		case <-nextScan.C:
 			if scanning.TryLock() {
-				go func() {
+				workers.Go(func() {
 					defer scanning.Unlock()
 					w.scanRunning(ctx, provider)
-				}()
+				})
 			}
 			nextScan.Reset(time.Hour)
 		}
@@ -331,12 +371,16 @@ func (w *systemWatcher) checkImages(ctx context.Context, provider app.Provider, 
 	// Held plans stop here: they never reach Deploy, so nothing is
 	// pulled, stopped or recreated for them.
 	plans = w.applyUpdatePolicy(ctx, provider, settings, plans)
-	if len(plans) == 0 {
+	if len(plans) == 0 || ctx.Err() != nil {
 		return
 	}
 	w.deps.Log("watch %s: auto-updating %d workload(s)", w.system.Name, len(plans))
 	for _, record := range w.deps.Deploy(ctx, provider, w.system, settings, plans) {
-		w.notify(ctx, "autoupdate", autoUpdateMessage(w.system.Name, record))
+		if ctx.Err() != nil && (record.Result == imageupdates.Skipped || record.Result == imageupdates.Unattempted) {
+			continue // stopped before it began; the next check tries again
+		}
+		// A replacement finished while shutting down is still announced.
+		w.notify(context.WithoutCancel(ctx), "autoupdate", autoUpdateMessage(w.system.Name, record))
 	}
 }
 

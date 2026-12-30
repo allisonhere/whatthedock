@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -484,28 +485,35 @@ func checkDirWritable(report *doctorReport, section, name, dir string, requireEx
 	report.add(section, name, sevPass, dir, "")
 }
 
-// staleTunnelSocketCheck scans the temp directory for whatthedock-*.sock
-// files — the naming convention NormalizeSystems' default LocalSocket
-// uses — independent of whether each one still belongs to a currently
-// configured system (a system removed from config can leave its tunnel
-// socket behind). Read-only: a stale entry is reported, never removed.
+// staleTunnelSocketCheck scans the tunnel socket directory, plus the temp
+// directory where earlier versions put whatthedock-*.sock, independent of
+// whether each one still belongs to a currently configured system (a system
+// removed from config can leave its tunnel socket behind). Read-only: a
+// stale entry is reported, never removed.
 func staleTunnelSocketCheck(report *doctorReport, normalized config.Settings) {
-	entries, err := os.ReadDir(os.TempDir())
-	if err != nil {
-		report.add(sectionLocal, "Tunnel sockets", sevWarn, "could not scan temp directory", err.Error())
-		return
-	}
 	var live, stale []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, "whatthedock-") || !strings.HasSuffix(name, ".sock") {
-			continue
+	for _, scan := range []struct{ dir, prefix string }{
+		{config.TunnelSocketDir(), ""},
+		{os.TempDir(), "whatthedock-"},
+	} {
+		entries, err := os.ReadDir(scan.dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // no tunnel has been opened yet
 		}
-		path := filepath.Join(os.TempDir(), name)
-		if systems.IsLiveSocket(path) {
-			live = append(live, name)
-		} else {
-			stale = append(stale, name)
+		if err != nil {
+			report.add(sectionLocal, "Tunnel sockets", sevWarn, "could not scan "+scan.dir, err.Error())
+			return
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, scan.prefix) || !strings.HasSuffix(name, ".sock") {
+				continue
+			}
+			if systems.IsLiveSocket(filepath.Join(scan.dir, name)) {
+				live = append(live, name)
+			} else {
+				stale = append(stale, name)
+			}
 		}
 	}
 	switch {
@@ -660,6 +668,10 @@ func remoteSystemChecks(report *doctorReport, deps doctorDeps, normalized config
 				report.add(sectionRemote, sys.Name, sevWarn, "keychain password not available", "Open Systems and set a password for this system.")
 				continue
 			}
+		}
+		if systems.ForeignSocket(sys.LocalSocket) {
+			report.add(sectionRemote, sys.Name, sevFail, "tunnel socket belongs to another user", "Open Systems and clear this system's Local socket to use a private one.")
+			continue
 		}
 		if _, err := os.Stat(sys.LocalSocket); err == nil && !systems.IsLiveSocket(sys.LocalSocket) {
 			report.add(sectionRemote, sys.Name, sevWarn, "tunnel socket stale", "It will be recreated on the next connection.")

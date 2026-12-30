@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
 	registrytypes "github.com/docker/docker/api/types/registry"
+	"github.com/docker/docker/api/types/versions"
 	"github.com/docker/docker/errdefs"
 	"github.com/docker/go-connections/nat"
 
@@ -43,6 +45,9 @@ func (p *LocalProvider) UpdateInventory(ctx context.Context, id domain.ResourceI
 		RunningID:   digest.Digest(ctr.Image),
 		RepoDigests: image.RepoDigests,
 		Platform:    oci.Platform{OS: image.Os, Architecture: image.Architecture, Variant: image.Variant, OSVersion: image.OsVersion},
+	}
+	if ctr.ImageManifestDescriptor != nil {
+		result.RunningManifest = ctr.ImageManifestDescriptor.Digest
 	}
 	result.OriginalReference = originalImageReference(ctr)
 	if image.Config != nil {
@@ -180,8 +185,6 @@ func (p *LocalProvider) PrepareUpdate(ctx context.Context, plan imageupdates.Pla
 		plan.Block = "container links or shared namespaces cannot be recreated safely"
 	case ctr.HostConfig.ContainerIDFile != "":
 		plan.Block = "container ID file requires manual replacement"
-	case ctr.Config.MacAddress != "":
-		plan.Block = "explicit container MAC address requires manual replacement"
 	}
 	if plan.Block != "" {
 		return plan, nil
@@ -207,12 +210,28 @@ func (p *LocalProvider) PrepareUpdate(ctx context.Context, plan imageupdates.Pla
 			if ep == nil {
 				continue
 			}
-			if ep.IPAMConfig != nil || len(ep.Links) > 0 {
+			if hasStaticAddress(ep.IPAMConfig) || len(ep.Links) > 0 {
 				plan.Block = "a static network address or link requires manual replacement"
 				return plan, nil
 			}
-			networks[name] = &network.EndpointSettings{Aliases: ep.Aliases, DriverOpts: ep.DriverOpts, GwPriority: ep.GwPriority}
+			mac, err := p.preservedMAC(ctx, ctr, name, ep)
+			if errors.Is(err, errManualMAC) {
+				plan.Block = err.Error()
+				return plan, nil
+			}
+			if err != nil {
+				return plan, err
+			}
+			networks[name] = &network.EndpointSettings{Aliases: ep.Aliases, DriverOpts: ep.DriverOpts, GwPriority: ep.GwPriority, MacAddress: mac}
 		}
+	}
+	if ctr.Config.MacAddress != "" {
+		// The per-network address above replaces this deprecated field.
+		if ep := networks[mainNetwork(ctr.HostConfig.NetworkMode)]; ep == nil || ep.MacAddress == "" {
+			plan.Block = errManualMAC.Error()
+			return plan, nil
+		}
+		ctr.Config.MacAddress = ""
 	}
 	if ctr.State.Running && ctr.NetworkSettings != nil {
 		preservePublishedPorts(ctr.HostConfig, ctr.NetworkSettings.Ports)
@@ -223,6 +242,65 @@ func (p *LocalProvider) PrepareUpdate(ctx context.Context, plan imageupdates.Pla
 	}
 	plan.Data, err = json.Marshal(standaloneUpdateConfig{ctr.Config, ctr.HostConfig, networks})
 	return plan, err
+}
+
+// hasStaticAddress reports whether an endpoint asks for specific addresses.
+// `docker network connect` leaves an empty config on an ordinary endpoint.
+func hasStaticAddress(config *network.EndpointIPAMConfig) bool {
+	return config != nil && (config.IPv4Address != "" || config.IPv6Address != "" || len(config.LinkLocalIPs) > 0)
+}
+
+var errManualMAC = errors.New("explicit container MAC address requires manual replacement")
+
+// mainNetwork is the network a container-wide MAC address applies to.
+func mainNetwork(mode containertypes.NetworkMode) string {
+	if mode.IsDefault() {
+		return network.NetworkBridge
+	}
+	return mode.NetworkName()
+}
+
+// preservedMAC returns the MAC address the replacement must ask for on a
+// network, or "" to let the daemon generate one.
+//
+// Docker reports a configured address for the container's main network in
+// Config.MacAddress, also while it is stopped. For other networks it only
+// reports the address in use, configured or generated alike. There, one that
+// can't be ruled out as configured is kept: the original has left the network
+// before the replacement starts, so the two never hold it together. A stopped
+// container reports nothing for those networks, so nothing can be kept.
+func (p *LocalProvider) preservedMAC(ctx context.Context, ctr containertypes.InspectResponse, name string, ep *network.EndpointSettings) (string, error) {
+	mac := ""
+	if name == mainNetwork(ctr.HostConfig.NetworkMode) {
+		mac = ctr.Config.MacAddress
+	} else if hw, err := net.ParseMAC(ep.MacAddress); err == nil && !generatedFromIP(hw, ep.IPAddress) {
+		// Address bit 0x02 marks a locally administered MAC, the only kind
+		// daemons generate. Without it the address was configured.
+		configured := hw[0]&0x02 == 0
+		if !configured && versions.LessThan(p.cli.ClientVersion(), "1.44") {
+			return "", nil
+		}
+		info, err := p.cli.NetworkInspect(ctx, ep.NetworkID, network.InspectOptions{})
+		if err != nil {
+			return "", errors.New("container network could not be inspected")
+		}
+		// Other drivers assign the address themselves and may refuse one.
+		if info.Driver == "bridge" || info.Driver == "macvlan" || info.Driver == "overlay" {
+			mac = ep.MacAddress
+		}
+	}
+	if mac != "" && versions.LessThan(p.cli.ClientVersion(), "1.44") {
+		return "", errManualMAC // older APIs can't set an address per network
+	}
+	return mac, nil
+}
+
+// generatedFromIP recognizes the address older daemons and the overlay driver
+// derive from the endpoint's IPv4 address. Keeping one would clash with the
+// next container that gets that IP.
+func generatedFromIP(mac net.HardwareAddr, ip string) bool {
+	v4 := net.ParseIP(ip).To4()
+	return v4 != nil && len(mac) == 6 && mac[0] == 0x02 && mac[1] == 0x42 && bytes.Equal(mac[2:], v4)
 }
 
 func updateHasHealth(config *containertypes.HealthConfig) bool {
@@ -341,7 +419,7 @@ func (p *LocalProvider) ApplyUpdate(ctx context.Context, plan imageupdates.Plan,
 		return imageupdates.Change{}, errors.New("original container configuration changed")
 	}
 	member := plan.Members[0]
-	if current.ID != member.ID.ID && (current.Image != plan.Check.Remote.Configuration.String() || current.Config.Labels[imageupdates.OperationLabel] == "") {
+	if current.ID != member.ID.ID && (!plan.Check.Remote.Matches(digest.Digest(current.Image)) || current.Config.Labels[imageupdates.OperationLabel] == "") {
 		return imageupdates.Change{}, errors.New("original container was replaced outside this update")
 	}
 	if current.State.Status != "running" && current.State.Status != "created" && current.State.Status != "exited" {
@@ -368,25 +446,21 @@ func (p *LocalProvider) ApplyUpdate(ctx context.Context, plan imageupdates.Plan,
 	if err != nil {
 		return imageupdates.Change{}, errors.New("replacement container could not be created")
 	}
-	renamed, stopped, disabled := false, false, false
-	oldPolicy := current.HostConfig.RestartPolicy
+	stopUnconfirmed := false
 	change := imageupdates.Change{
 		Undo: func(recovery context.Context) error {
-			var problems []error
-			if err := p.cli.ContainerRemove(recovery, resp.ID, containertypes.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-				problems = append(problems, err)
+			removeErr := p.cli.ContainerRemove(recovery, resp.ID, containertypes.RemoveOptions{Force: true})
+			if removeErr != nil {
+				if _, err := p.cli.ContainerInspect(recovery, resp.ID); errdefs.IsNotFound(err) {
+					removeErr = nil
+				}
 			}
-			if renamed {
-				problems = append(problems, p.cli.ContainerRename(recovery, current.ID, plan.Name))
+			if stopUnconfirmed {
+				// The daemon may still be stopping it. Wait for that, or it
+				// would go down after being found running below.
+				_ = p.cli.ContainerStop(recovery, current.ID, containertypes.StopOptions{})
 			}
-			if disabled {
-				_, err := p.cli.ContainerUpdate(recovery, current.ID, containertypes.UpdateConfig{RestartPolicy: oldPolicy})
-				problems = append(problems, err)
-			}
-			if stopped {
-				problems = append(problems, p.cli.ContainerStart(recovery, current.ID, containertypes.StartOptions{}))
-			}
-			return errors.Join(problems...)
+			return errors.Join(removeErr, p.restoreOriginal(recovery, current.ID, plan.Name, current.HostConfig.RestartPolicy, current.State.Running))
 		},
 		Finish: func(ctx context.Context) error {
 			return p.cli.ContainerRemove(ctx, current.ID, containertypes.RemoveOptions{})
@@ -395,17 +469,15 @@ func (p *LocalProvider) ApplyUpdate(ctx context.Context, plan imageupdates.Plan,
 	if err := p.cli.ContainerRename(ctx, current.ID, backupName); err != nil {
 		return change, errors.New("original container could not be reserved")
 	}
-	renamed = true
 	if current.State.Running {
 		_, err := p.cli.ContainerUpdate(ctx, current.ID, containertypes.UpdateConfig{RestartPolicy: containertypes.RestartPolicy{Name: "no"}})
 		if err != nil {
 			return change, errors.New("original restart policy could not be paused")
 		}
-		disabled = true
 		if err := p.cli.ContainerStop(ctx, current.ID, containertypes.StopOptions{}); err != nil {
+			stopUnconfirmed = true
 			return change, errors.New("original container could not be stopped")
 		}
-		stopped = true
 	}
 	if err := p.cli.ContainerRename(ctx, resp.ID, plan.Name); err != nil {
 		return change, errors.New("replacement could not take the original name")
@@ -416,6 +488,50 @@ func (p *LocalProvider) ApplyUpdate(ctx context.Context, plan imageupdates.Plan,
 		}
 	}
 	return change, nil
+}
+
+// restoreOriginal gives a container its name, restart policy and running state
+// back. It works from what the daemon reports rather than from which requests
+// succeeded: one that returned an error may still have been carried out.
+func (p *LocalProvider) restoreOriginal(ctx context.Context, id, name string, policy containertypes.RestartPolicy, running bool) error {
+	ctr, err := p.cli.ContainerInspect(ctx, id)
+	if err != nil || ctr.State == nil || ctr.HostConfig == nil {
+		return errors.New("original container could not be inspected")
+	}
+	var problems []error
+	if ctr.Name != "/"+name {
+		problems = append(problems, p.cli.ContainerRename(ctx, id, name))
+	}
+	if !sameRestartPolicy(ctr.HostConfig.RestartPolicy, policy) {
+		_, err := p.cli.ContainerUpdate(ctx, id, containertypes.UpdateConfig{RestartPolicy: policy})
+		problems = append(problems, err)
+	}
+	if ctr.State.Running != running {
+		if running {
+			err = p.cli.ContainerStart(ctx, id, containertypes.StartOptions{})
+		} else {
+			err = p.cli.ContainerStop(ctx, id, containertypes.StopOptions{})
+		}
+		problems = append(problems, err)
+	}
+	ctr, err = p.cli.ContainerInspect(ctx, id)
+	switch {
+	case err != nil || ctr.State == nil || ctr.HostConfig == nil:
+		problems = append(problems, errors.New("original container could not be verified"))
+	case ctr.Name != "/"+name:
+		problems = append(problems, errors.New("original name could not be restored"))
+	case !sameRestartPolicy(ctr.HostConfig.RestartPolicy, policy):
+		problems = append(problems, errors.New("original restart policy could not be restored"))
+	case ctr.State.Running != running:
+		problems = append(problems, errors.New("original running state could not be restored"))
+	default:
+		return nil
+	}
+	return errors.Join(problems...)
+}
+
+func sameRestartPolicy(a, b containertypes.RestartPolicy) bool {
+	return a == b || a.IsNone() && b.IsNone()
 }
 
 // UpdateSystemIdentity names the daemon so a deployment never continues on a
@@ -511,31 +627,12 @@ func (p *LocalProvider) RecoverInterruptedUpdate(ctx context.Context, record ima
 		if candidate.ID == original.ID {
 			continue
 		}
-		if candidate.Config == nil || candidate.Config.Labels[imageupdates.OperationLabel] != record.ID || candidate.Image != record.Target.String() {
+		if candidate.Config == nil || candidate.Config.Labels[imageupdates.OperationLabel] != record.ID || !record.Deployed(candidate.Image) {
 			return errors.New("another container is present at the replacement name")
 		}
 		if err := p.cli.ContainerRemove(ctx, candidate.ID, containertypes.RemoveOptions{Force: true}); err != nil {
 			return errors.New("interrupted replacement could not be removed")
 		}
 	}
-	if original.Name == "/"+backup {
-		if err := p.cli.ContainerRename(ctx, original.ID, plan.Name); err != nil {
-			return errors.New("original name could not be restored")
-		}
-	}
-	if _, err := p.cli.ContainerUpdate(ctx, original.ID, containertypes.UpdateConfig{RestartPolicy: spec.Host.RestartPolicy}); err != nil {
-		return errors.New("original restart policy could not be restored")
-	}
-	if original.State.Running != member.Running {
-		var err error
-		if member.Running {
-			err = p.cli.ContainerStart(ctx, original.ID, containertypes.StartOptions{})
-		} else {
-			err = p.cli.ContainerStop(ctx, original.ID, containertypes.StopOptions{})
-		}
-		if err != nil {
-			return errors.New("original running state could not be restored")
-		}
-	}
-	return nil
+	return p.restoreOriginal(ctx, original.ID, plan.Name, spec.Host.RestartPolicy, member.Running)
 }

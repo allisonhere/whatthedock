@@ -68,6 +68,19 @@ type Manifest struct {
 	Metadata                              map[string]string
 }
 
+// ImageIDs are the IDs a daemon may give this exact platform image once it is
+// pulled by digest: the configuration digest in Docker's classic image store
+// and Podman, the manifest digest in Docker's containerd image store.
+func (m Manifest) ImageIDs() []digest.Digest {
+	return []digest.Digest{m.Configuration, m.PlatformManifest}
+}
+
+// Matches reports whether a daemon's image ID names this image. The containerd
+// store uses the index digest as the ID of an image pulled by tag.
+func (m Manifest) Matches(id digest.Digest) bool {
+	return id != "" && (id == m.Configuration || id == m.PlatformManifest || id == m.Root)
+}
+
 const (
 	dockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
 	dockerIndex    = "application/vnd.docker.distribution.manifest.list.v2+json"
@@ -313,14 +326,8 @@ func (c Client) manifestAuth(ctx context.Context, client http.Client, origin *ur
 		if err != nil || realm.Scheme != "https" || realm.Host == "" || realm.User != nil {
 			return "", ErrAuthRequired
 		}
-		// Anonymous challenges can use a separate auth host. Send a saved
-		// password only to the original registry or a known issuer.
-		trustedIssuer := realm.Host == origin.Host ||
-			isDockerHub(ref.Host) && realm.Host == "auth.docker.io" ||
-			ref.Host == "ghcr.io" && realm.Host == "ghcr.io" ||
-			ref.Host == "registry.gitlab.com" && realm.Host == "gitlab.com"
-		useLogin := saved && trustedIssuer
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		useLogin := saved && trustedIssuer(ref.Host, origin, realm)
+		client.CheckRedirect = refuseRedirect
 		query := realm.Query()
 		query.Set("scope", "repository:"+ref.Repository+":pull")
 		query.Set("service", params["service"])

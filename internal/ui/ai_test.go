@@ -32,7 +32,7 @@ func TestAIConfigMissingProviderReturnsError(t *testing.T) {
 func TestAIConfigUsesStoredKeyWhenNoEnvVarSet(t *testing.T) {
 	model := testModel()
 	model.settings.AIProvider = aiProviderOpenAI
-	model.settings.AIAPIKey = "sk-stored"
+	model.settings.setAIKey("sk-stored")
 
 	cfg, err := model.aiConfig()
 	if err != nil {
@@ -51,7 +51,7 @@ func TestAIConfigPrefersEnvVarOverStoredKey(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-from-env")
 	model := testModel()
 	model.settings.AIProvider = aiProviderAnthropic
-	model.settings.AIAPIKey = "sk-from-settings"
+	model.settings.setAIKey("sk-from-settings")
 
 	cfg, err := model.aiConfig()
 	if err != nil {
@@ -59,6 +59,78 @@ func TestAIConfigPrefersEnvVarOverStoredKey(t *testing.T) {
 	}
 	if cfg.APIKey != "sk-from-env" {
 		t.Fatalf("APIKey = %q, want the env var to take precedence over the stored key", cfg.APIKey)
+	}
+}
+
+// A saved key used to go to whichever provider or base URL was selected, so
+// trying another one handed it the first one's credential.
+func TestAIConfigNeverSendsAStoredKeyElsewhere(t *testing.T) {
+	for _, name := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"} {
+		t.Setenv(name, "")
+	}
+	model := testModel()
+	model.settings.AIProvider = aiProviderOpenAI
+	model.settings.setAIKey("sk-openai")
+
+	model.settings.AIProvider = aiProviderGemini
+	if cfg, err := model.aiConfig(); err == nil {
+		t.Fatalf("gemini got a config with key %q, want an error as if no key is stored", cfg.APIKey)
+	}
+	model.settings.AIProvider = aiProviderCustom
+	model.settings.setAIBaseURL("https://one.example/v1")
+	if cfg, err := model.aiConfig(); err != nil || cfg.APIKey != "" {
+		t.Fatalf("custom: key = %q, err = %v, want a keyless config", cfg.APIKey, err)
+	}
+	model.settings.AIProvider = aiProviderOpenAI
+	if cfg, err := model.aiConfig(); err != nil || cfg.APIKey != "sk-openai" {
+		t.Fatalf("back on openai: key = %q, err = %v, want sk-openai", cfg.APIKey, err)
+	}
+
+	model.settings.AIProvider = aiProviderCustom
+	model.settings.setAIKey("sk-one")
+	for baseURL, want := range map[string]string{
+		"https://one.example/v2": "sk-one",
+		"http://one.example/v1":  "",
+		"https://two.example/v1": "",
+	} {
+		model.settings.setAIBaseURL(baseURL)
+		if cfg, err := model.aiConfig(); err != nil || cfg.APIKey != want {
+			t.Errorf("%s: key = %q, err = %v, want %q", baseURL, cfg.APIKey, err, want)
+		}
+	}
+}
+
+// The key row comes before the base URL row, so typing top to bottom enters
+// the key while no base URL exists yet.
+func TestAIKeyTypedBeforeTheCustomBaseURLBelongsToIt(t *testing.T) {
+	model := testModel()
+	model.settings.AIProvider = aiProviderCustom
+	model.settings.setAIKey("sk-one")
+	model.settings.setAIBaseURL("https://one.example/v1")
+	if got := model.settings.storedAIKey(); got != "sk-one" {
+		t.Fatalf("key = %q after entering the base URL, want sk-one", got)
+	}
+	model.settings.setAIBaseURL("https://two.example/v1")
+	if got := model.settings.storedAIKey(); got != "" {
+		t.Fatalf("key = %q for a second host, want none", got)
+	}
+}
+
+// Opening the blank-looking key row on another provider and pressing enter
+// must not erase the key held for the first one.
+func TestCommittingAnUntouchedKeyRowKeepsAnotherProvidersKey(t *testing.T) {
+	model := testModel()
+	model.settingsDraft.AIProvider = aiProviderOpenAI
+	model.settingsDraft.setAIKey("sk-openai")
+	model.settingsDraft.AIProvider = aiProviderGemini
+	model.startSettingsTextEdit("AI API key")
+	if model.settingsEditDraft != "" {
+		t.Fatalf("editor opened with another provider's key %q", model.settingsEditDraft)
+	}
+	model.setSettingsTextFieldValue("AI API key", model.settingsEditDraft)
+	model.settingsDraft.AIProvider = aiProviderOpenAI
+	if got := model.settingsDraft.storedAIKey(); got != "sk-openai" {
+		t.Fatalf("openai key = %q, want it kept", got)
 	}
 }
 
@@ -291,7 +363,7 @@ func TestStartAIAnalysisSetsStateAndDispatchesCmd(t *testing.T) {
 	model.mode = activityProblems
 	model.problemCursor = 0
 	model.settings.AIProvider = aiProviderAnthropic
-	model.settings.AIAPIKey = "sk-test"
+	model.settings.setAIKey("sk-test")
 
 	updated, cmd := model.startAIAnalysis()
 	next := updated.(Model)
@@ -394,7 +466,7 @@ func TestAKeyDispatchesAIAnalysisInProblemsPane(t *testing.T) {
 	model.focus = paneActivity
 	model.mode = activityProblems
 	model.settings.AIProvider = aiProviderAnthropic
-	model.settings.AIAPIKey = "sk-test"
+	model.settings.setAIKey("sk-test")
 
 	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
 	next := updated.(Model)

@@ -50,6 +50,9 @@ type Settings struct {
 	AIModel    string `json:"aiModel,omitempty"`
 	AIAPIKey   string `json:"aiApiKey,omitempty"`
 	AIBaseURL  string `json:"aiBaseUrl,omitempty"`
+	// AIKeyScope is the AIKeyScope() the key was entered for, so switching
+	// provider or custom host never sends it somewhere else.
+	AIKeyScope string `json:"aiKeyScope,omitempty"`
 
 	// UpdateIgnoredVersion is the release tag (e.g. "v0.1.5") the user last
 	// dismissed an update prompt for — the automatic check won't prompt
@@ -94,20 +97,35 @@ func LoadSettings(path string) (Settings, error) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return Settings{}, err
 	}
+	if settings.AIAPIKey != "" && settings.AIKeyScope == "" {
+		// Saved before keys were bound: it was in use for this provider.
+		settings.AIKeyScope = AIKeyScope(settings.AIProvider, settings.AIBaseURL)
+	}
 	return settings, nil
 }
 
-// SaveSettings writes settings 0600 (owner read/write only) rather than the
-// more typical 0644 — this file now holds AIAPIKey, whatthedock's first
-// persisted secret. WriteFile's mode argument only takes effect when
-// creating a new file, not on an existing one (open(2) semantics), so an
-// older 0644 file left over from before AIAPIKey existed needs an explicit
-// Chmod to actually get tightened on its next save rather than silently
-// staying world-readable.
+// SaveSettings replaces the settings file atomically: a crash or full disk
+// partway through leaves the previous file intact. The new file is 0600
+// (owner read/write only) because it holds AIAPIKey; replacing also tightens
+// an older 0644 file. A symlinked settings file (dotfile managers) stays a
+// link and its target is replaced.
 func SaveSettings(path string, settings Settings) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	path, err := resolveSettingsFile(path)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(settings, "", "\t")
+	if err != nil {
+		return err
+	}
+	staged, err := stageSettings(filepath.Dir(path), append(data, '\n'))
+	if err != nil {
+		return err
+	}
+	defer os.Remove(staged) // already gone once renamed
 	// Never destroy a settings file we can't parse. A corrupt file (partial
 	// write, manual-edit typo) otherwise gets silently replaced by this
 	// default-valued save on the next launch, taking the user's only copy
@@ -120,15 +138,50 @@ func SaveSettings(path string, settings Settings) error {
 			}
 		}
 	}
-	data, err := json.MarshalIndent(settings, "", "\t")
+	return os.Rename(staged, path)
+}
+
+// stageSettings writes data to a synced temporary file in dir and returns
+// its path. os.CreateTemp creates it 0600.
+func stageSettings(dir string, data []byte) (string, error) {
+	file, err := os.CreateTemp(dir, ".settings-*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
-	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
 	}
-	return os.Chmod(path, 0o600)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
+}
+
+// resolveSettingsFile follows path's symlinks to the file that holds the
+// settings. Unlike filepath.EvalSymlinks it accepts a target that doesn't
+// exist yet.
+func resolveSettingsFile(path string) (string, error) {
+	for range 40 {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(dir, filepath.Base(path))
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path, nil // not a link, or not there yet
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		path = target
+	}
+	return "", fmt.Errorf("too many symlinks resolving %s", path)
 }
 
 // backupCorruptSettings renames path to a ".corrupt" sibling, avoiding
@@ -195,7 +248,7 @@ func NormalizeSystems(settings Settings) Settings {
 				settings.Systems[i].RemoteSocket = "/var/run/docker.sock"
 			}
 			if settings.Systems[i].LocalSocket == "" {
-				settings.Systems[i].LocalSocket = filepath.Join(os.TempDir(), "whatthedock-"+settings.Systems[i].ID+".sock")
+				settings.Systems[i].LocalSocket = defaultLocalSocket(settings.Systems[i])
 			}
 		} else {
 			settings.Systems[i].SSHUser = ""

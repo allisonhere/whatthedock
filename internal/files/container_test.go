@@ -38,7 +38,7 @@ func (f *fakeDocker) StatContainerPath(c context.Context, _ domain.ResourceID, p
 	if err != nil {
 		return app.PathStat{}, err
 	}
-	return app.PathStat{Name: entry.Name, Size: entry.Size, Mode: entry.Mode, Mtime: entry.Modified}, nil
+	return app.PathStat{Name: entry.Name, Size: entry.Size, Mode: entry.Mode, Mtime: entry.Modified, LinkTarget: entry.LinkTarget}, nil
 }
 
 func (f *fakeDocker) CopyFromContainer(c context.Context, _ domain.ResourceID, p string) (io.ReadCloser, error) {

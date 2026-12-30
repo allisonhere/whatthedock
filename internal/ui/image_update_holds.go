@@ -40,7 +40,7 @@ func (m Model) imageHoldRecord(name, project, service string, target digest.Dige
 	key := m.imageSystemKey()
 	for _, record := range m.imageUpdates.history { // newest first
 		p := record.Plan
-		if p.System != key || record.Target != target {
+		if p.System != key || !record.ForCandidate(target) {
 			continue
 		}
 		if project != "" {

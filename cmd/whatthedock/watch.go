@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/config"
@@ -152,11 +153,19 @@ Wants=network-online.target
 ExecStart=%s watch
 Restart=on-failure
 RestartSec=30
+# Stopping waits for an image replacement in progress to finish or be undone,
+# and the docker compose or ssh process doing it must not be stopped meanwhile.
+KillMode=mixed
+TimeoutStopSec=%d
 
 [Install]
 WantedBy=default.target
-`, systemdQuote(exe))
+`, systemdQuote(exe), int(watchStopTimeout.Seconds()))
 }
+
+// watchStopTimeout covers the longest replacement plus its recovery (4 minutes
+// and the health timeout, at most 10 minutes, each) and closing notifications.
+const watchStopTimeout = 30 * time.Minute
 
 // systemdQuote quotes a path for ExecStart when it contains spaces.
 func systemdQuote(path string) string {

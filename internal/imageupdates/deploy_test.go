@@ -23,6 +23,9 @@ type deploymentBackend struct {
 	pulled, applied, undid                     int
 	badPull, badHealth, wrongContent, starting bool
 	retained                                   map[string]digest.Digest
+	containerd                                 bool // image IDs are manifest digests
+	undoFails                                  bool
+	applying                                   func(operation string)
 	pull                                       func(context.Context) error
 	replacing                                  func()
 }
@@ -57,7 +60,11 @@ func (b *deploymentBackend) PullUpdate(ctx context.Context, _ Plan, _ func(app.P
 	return nil
 }
 func (b *deploymentBackend) EnsureImage(_ context.Context, ref string, id digest.Digest) error {
-	if b.retained[ref] == id || b.downloaded && b.manifest.Configuration == id {
+	target := b.manifest.Configuration
+	if b.containerd {
+		target = b.manifest.PlatformManifest
+	}
+	if b.retained[ref] == id || b.downloaded && target == id {
 		return nil
 	}
 	return errors.New("image unavailable")
@@ -72,6 +79,9 @@ func (b *deploymentBackend) ReleaseImage(_ context.Context, ref string) error {
 }
 func (b *deploymentBackend) ApplyUpdate(ctx context.Context, _ Plan, _ string, id digest.Digest, operation string) (Change, error) {
 	b.applied++
+	if b.applying != nil {
+		b.applying(operation)
+	}
 	if b.replacing != nil {
 		b.replacing()
 	}
@@ -87,7 +97,14 @@ func (b *deploymentBackend) ApplyUpdate(ctx context.Context, _ Plan, _ string, i
 	if b.starting {
 		b.current.Health = domain.HealthStarting
 	}
-	return Change{Undo: func(context.Context) error { b.current = old; b.undid++; return nil }}, nil
+	return Change{Undo: func(context.Context) error {
+		if b.undoFails {
+			return errors.New("undo failed")
+		}
+		b.current = old
+		b.undid++
+		return nil
+	}}, nil
 }
 func (b *deploymentBackend) UpdateMembers(context.Context, Plan) ([]domain.Container, error) {
 	return []domain.Container{b.current}, nil
@@ -216,4 +233,96 @@ func TestConcurrentUpdateStoreLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	third()
+}
+
+func TestDeployAndRollbackWithContainerdImageIDs(t *testing.T) {
+	b, engine, plan := deploymentFixture(t, true)
+	b.containerd = true
+	result := engine.Batch(t.Context(), []Plan{plan})[0]
+	if result.Result != Succeeded || result.Target != b.manifest.PlatformManifest {
+		t.Fatalf("deploy: %+v", result)
+	}
+	saved, err := engine.Store.Load(result.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored := engine.Rollback(t.Context(), saved); restored.Result != Succeeded || b.current.ImageID != plan.Members[0].Image.String() {
+		t.Fatalf("rollback: %+v", restored)
+	}
+}
+
+// Records written before Target followed the daemon's image ID hold the
+// configuration digest there, whatever the container reports.
+func TestRecordsWithConfigurationTargetStillMatch(t *testing.T) {
+	remote := registry.Manifest{Root: digest.FromString("index"), PlatformManifest: digest.FromString("manifest"), Configuration: digest.FromString("configuration")}
+	old := Record{Target: remote.Configuration, Plan: Plan{Check: Result{Remote: remote}}}
+	current := old
+	current.Target = remote.PlatformManifest
+	for name, record := range map[string]Record{"old": old, "current": current} {
+		if !record.Deployed(remote.Configuration.String()) || !record.Deployed(remote.PlatformManifest.String()) || record.Deployed("") || record.Deployed(digest.FromString("other").String()) {
+			t.Errorf("%s record: wrong image match", name)
+		}
+		if !record.ForCandidate(remote.Configuration) || record.ForCandidate("") {
+			t.Errorf("%s record: wrong candidate match", name)
+		}
+	}
+	rollback := Record{Target: digest.FromString("previous"), Plan: old.Plan}
+	if rollback.ForCandidate(remote.Configuration) {
+		t.Error("a rollback away from the candidate counts as deploying it")
+	}
+}
+
+func TestRollbackJournalsBeforeReplacingAndDropsConfiguration(t *testing.T) {
+	b, engine, plan := deploymentFixture(t, true)
+	deployed, err := engine.Store.Load(engine.Batch(t.Context(), []Plan{plan})[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.current.ID.ID = "updated container"
+	updated := b.current
+	var journal Record
+	b.applying = func(operation string) {
+		if journal, err = engine.Store.Load(operation); err != nil {
+			t.Fatalf("no journal before the workload is replaced: %v", err)
+		}
+	}
+	result := engine.Rollback(t.Context(), deployed)
+	if result.Result != Succeeded {
+		t.Fatalf("rollback: %+v", result)
+	}
+	member := journal.Plan.Members[0]
+	if journal.Result != Pending || !journal.CanRollback(time.Now()) || len(journal.Plan.Data) == 0 || journal.Target != plan.Members[0].Image ||
+		member.ID != updated.ID || member.Image.String() != updated.ImageID || !member.Running {
+		t.Fatalf("journal can't restore the updated container: %+v", journal)
+	}
+	saved, err := engine.Store.Load(result.ID)
+	if err != nil || len(saved.Plan.Data) != 0 || saved.CanRollback(time.Now()) || b.retained[RetentionRepository+":"+result.ID] != "" {
+		t.Fatalf("completed rollback kept its journal: %+v, %v", saved, err)
+	}
+
+	// The same journal, had the app died there, undoes the rollback.
+	if err := engine.Store.Save(journal); err != nil {
+		t.Fatal(err)
+	}
+	b.retained[journal.Retained] = member.Image
+	b.applying = nil
+	if undone := engine.Rollback(t.Context(), journal); undone.Result != Succeeded || b.current.ImageID != updated.ImageID {
+		t.Fatalf("undoing the interrupted rollback: %+v", undone)
+	}
+}
+
+func TestRollbackKeepsJournalOnlyWhileRecoveryIsNeeded(t *testing.T) {
+	for _, undoFails := range []bool{true, false} {
+		b, engine, plan := deploymentFixture(t, true)
+		deployed, _ := engine.Store.Load(engine.Batch(t.Context(), []Plan{plan})[0].ID)
+		b.badHealth, b.undoFails = true, undoFails
+		result := engine.Rollback(t.Context(), deployed)
+		saved, err := engine.Store.Load(result.ID)
+		if err != nil || result.Plan.Data != nil {
+			t.Fatalf("result=%+v err=%v", result, err)
+		}
+		if kept := len(saved.Plan.Data) > 0; kept != undoFails || saved.CanRollback(time.Now()) != undoFails {
+			t.Fatalf("undo fails=%v: journal kept=%v, record %+v", undoFails, kept, saved)
+		}
+	}
 }

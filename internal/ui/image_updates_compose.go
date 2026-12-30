@@ -199,7 +199,7 @@ func (b imageDeploymentBackend) ApplyUpdate(ctx context.Context, plan imageupdat
 	beforeOp := members[0].Labels[imageupdates.OperationLabel]
 	for i, member := range members {
 		if digest.Digest(member.ImageID) != before || member.IsRunning() != members[0].IsRunning() ||
-			(member.ID != plan.Members[i].ID && (member.ImageID != plan.Check.Remote.Configuration.String() || member.Labels[imageupdates.OperationLabel] != beforeOp || beforeOp == "")) {
+			(member.ID != plan.Members[i].ID && (!plan.Check.Remote.Matches(digest.Digest(member.ImageID)) || member.Labels[imageupdates.OperationLabel] != beforeOp || beforeOp == "")) {
 			return imageupdates.Change{}, errors.New("Compose service changed after review")
 		}
 	}
@@ -312,7 +312,7 @@ func (b imageDeploymentBackend) RecoverInterruptedUpdate(ctx context.Context, re
 	for _, member := range members {
 		old, ok := oldByName[member.DisplayName()]
 		if !ok || (member.ID != old.ID || member.ImageID != old.Image.String()) &&
-			(member.ImageID != record.Target.String() || member.Labels[imageupdates.OperationLabel] != record.ID) {
+			(!record.Deployed(member.ImageID) || member.Labels[imageupdates.OperationLabel] != record.ID) {
 			return errors.New("Compose workload no longer matches the interrupted deployment")
 		}
 	}

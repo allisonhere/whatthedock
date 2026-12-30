@@ -32,7 +32,7 @@ func TestCompareConfigurationDigestsAndDeduplicate(t *testing.T) {
 	old, target := digest.FromString("old configuration"), digest.FromString("new configuration")
 	source := &checkSource{
 		inventory: Inventory{OriginalReference: "nginx", RunningID: old, LocalID: target, Platform: oci.Platform{OS: "linux", Architecture: "arm64"}},
-		manifest:  registry.Manifest{Root: old, PlatformManifest: digest.FromString("manifest"), Configuration: target},
+		manifest:  registry.Manifest{Root: digest.FromString("index"), PlatformManifest: digest.FromString("manifest"), Configuration: target},
 	}
 	containers := []domain.Container{{ID: domain.ResourceID{Host: "local", ID: "a"}}, {ID: domain.ResourceID{Host: "local", ID: "b"}}}
 	check := NewChecker(source)
@@ -101,5 +101,28 @@ func TestCheckRefreshCacheExpiryAndLocalImages(t *testing.T) {
 	result = checker.Check(t.Context(), []domain.Container{ctr}, opts)[ctr.ID]
 	if result.State != Local || source.requests.Load() != 3 {
 		t.Fatalf("local build: %+v", result)
+	}
+}
+
+func TestCheckRecognizesContainerdImageIDs(t *testing.T) {
+	remote := registry.Manifest{Root: digest.FromString("index"), PlatformManifest: digest.FromString("manifest"), Configuration: digest.FromString("configuration")}
+	old := digest.FromString("old index")
+	ctr := domain.Container{ID: domain.ResourceID{Host: "test", ID: "one"}}
+	for _, tc := range []struct {
+		name                     string
+		running, manifest, local digest.Digest
+		want                     State
+	}{
+		{"classic store", remote.Configuration, "", "", Current},
+		{"pulled by digest", remote.PlatformManifest, "", "", Current},
+		{"pulled by tag", remote.Root, "", "", Current},
+		{"index rebuilt for another platform", old, remote.PlatformManifest, "", Current},
+		{"tag already pulled", old, digest.FromString("old manifest"), remote.Root, Downloaded},
+		{"outdated", old, digest.FromString("old manifest"), old, Available},
+	} {
+		source := &checkSource{manifest: remote, inventory: Inventory{OriginalReference: "nginx", RunningID: tc.running, RunningManifest: tc.manifest, LocalID: tc.local, Platform: oci.Platform{OS: "linux", Architecture: "amd64"}}}
+		if got := NewChecker(source).Check(t.Context(), []domain.Container{ctr}, Options{})[ctr.ID]; got.State != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got.State, tc.want)
+		}
 	}
 }

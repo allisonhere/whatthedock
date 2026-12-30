@@ -28,12 +28,12 @@ func (m Model) openVolumeCuration() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) loadVolumesCmd() tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		volumes, err := provider.Volumes(ctx)
-		return volumeListMsg{volumes: volumes, err: err}
+		return volumeListMsg{epoch: epoch, volumes: volumes, err: err}
 	}
 }
 
@@ -68,11 +68,11 @@ func (m Model) selectedVolumeRefs() []string {
 }
 
 func (m Model) removeVolumesCmd(refs []string) tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		result := volumeRemoveDoneMsg{}
+		result := volumeRemoveDoneMsg{epoch: epoch}
 		for _, ref := range refs {
 			if err := provider.RemoveVolume(ctx, ref); err != nil {
 				result.failures = append(result.failures, ref+": "+friendlyDockerError(err))
@@ -85,11 +85,11 @@ func (m Model) removeVolumesCmd(refs []string) tea.Cmd {
 }
 
 func (m Model) createVolumeCmd(name string) tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return volumeCreateDoneMsg{name: name, err: provider.CreateVolume(ctx, name)}
+		return volumeCreateDoneMsg{epoch: epoch, name: name, err: provider.CreateVolume(ctx, name)}
 	}
 }
 

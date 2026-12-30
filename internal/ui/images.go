@@ -150,12 +150,12 @@ func (m Model) openImageCuration() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) loadImagesCmd() tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		images, err := provider.Images(ctx)
-		return imageListMsg{images: images, err: err}
+		return imageListMsg{epoch: epoch, images: images, err: err}
 	}
 }
 
@@ -200,11 +200,11 @@ func (m Model) selectedImageRefs() []string {
 }
 
 func (m Model) removeImagesCmd(refs []string) tea.Cmd {
-	provider := m.provider
+	provider, epoch := m.provider, m.systemEpoch
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		result := imageRemoveDoneMsg{}
+		result := imageRemoveDoneMsg{epoch: epoch}
 		for _, ref := range refs {
 			if err := provider.RemoveImage(ctx, ref); err != nil {
 				result.failures = append(result.failures, shortImageRef(ref)+": "+friendlyDockerError(err))

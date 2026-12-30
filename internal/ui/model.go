@@ -245,7 +245,8 @@ type appSettings struct {
 	// persisted secret; config.SaveSettings writes 0600 because of it.
 	AIProvider aiProvider
 	AIModel    string
-	AIAPIKey   string
+	AIAPIKey   string // read through storedAIKey, which honors AIKeyScope
+	AIKeyScope string
 	AIBaseURL  string
 }
 
@@ -357,12 +358,16 @@ const (
 type providerFactory func(context.Context, config.System) (app.Provider, error)
 
 type Model struct {
-	imageUpdates    imageUpdateView
-	provider        app.Provider
-	systemEpoch     uint64
-	connectedSystem config.System
-	theme           tideui.Theme
-	themes          tideui.ThemePicker
+	imageUpdates imageUpdateView
+	provider     app.Provider
+	systemEpoch  uint64
+	// statsGeneration and dashboardGeneration identify the current polling
+	// loop of each view; ticks from earlier loops are dropped.
+	statsGeneration     uint64
+	dashboardGeneration uint64
+	connectedSystem     config.System
+	theme               tideui.Theme
+	themes              tideui.ThemePicker
 	// omarchySig/omarchyWatching back the same signature-based live-follow
 	// loop used by the other Tide apps. The resolver only runs after the
 	// active palette changes, not on every timer tick.
@@ -614,6 +619,11 @@ type Model struct {
 	// same way, reset when the overlay opens.
 	restartPolicyCursor int
 
+	// actionTarget is the container a replicate, restart-policy or
+	// resource-limit dialog was opened for. A refresh can move the tree
+	// cursor while the dialog is open, so it is never looked up again.
+	actionTarget *domain.Container
+
 	// activityLog is the in-memory Docker event history behind overlayActivity
 	// (see activity_log.go); activityScroll is the highlighted row, newest = 0.
 	activityLog    []activityEntry
@@ -692,6 +702,8 @@ type Model struct {
 	// password overlay opens later in the same flow (see
 	// internal/ui/host_power.go).
 	hostPowerKind hostPowerKind
+	// hostPowerSystem is the confirmed host the password retry runs on.
+	hostPowerSystem config.System
 	// hostPowerConfirmInput is the typed confirmation buffer for the
 	// shutdown/reboot overlay: the host's own name must be typed to enable
 	// the action, so a mis-highlighted palette row can't trigger it with a
@@ -802,6 +814,10 @@ type Model struct {
 	composeCuratorMessage string
 	composeCuratorErr     string
 	composeCuratorEdit    string
+	// composeCuratorSession counts openings of the curator, so a slow result
+	// is applied only to the one that asked for it.
+	composeCuratorSession uint64
+	composeCuratorSaving  bool
 	// composeGit* back the Git clone/import flow (composeCuratorGit and
 	// composeCuratorGitPick) — the cloned repo's temp dir and its Compose files.
 	composeGitDir             string
@@ -999,13 +1015,15 @@ type detailMsg struct {
 }
 
 type statsMsg struct {
-	epoch uint64
-	stats domain.ContainerStats
-	err   error
+	epoch      uint64
+	generation uint64
+	stats      domain.ContainerStats
+	err        error
 }
 
 type statsTickMsg struct {
-	id domain.ResourceID
+	generation uint64
+	id         domain.ResourceID
 }
 
 // dashboardStatsMsg/dashboardTickMsg drive the Dashboard overlay's own
@@ -1025,7 +1043,7 @@ type dashboardStatsMsg struct {
 	restarts int
 }
 
-type dashboardTickMsg struct{}
+type dashboardTickMsg struct{ generation uint64 }
 
 type statsHistory struct {
 	CPU        []float64
@@ -1151,43 +1169,51 @@ type createDoneMsg struct {
 }
 
 type imageListMsg struct {
+	epoch  uint64
 	images []domain.Image
 	err    error
 }
 
 type imageRemoveDoneMsg struct {
+	epoch    uint64
 	removed  []string
 	failures []string
 }
 
 type networkListMsg struct {
+	epoch    uint64
 	networks []domain.Network
 	err      error
 }
 
 type networkRemoveDoneMsg struct {
+	epoch    uint64
 	removed  []string
 	failures []string
 }
 
 type volumeListMsg struct {
+	epoch   uint64
 	volumes []domain.Volume
 	err     error
 }
 
 type volumeRemoveDoneMsg struct {
+	epoch    uint64
 	removed  []string
 	failures []string
 }
 
 type networkCreateDoneMsg struct {
-	name string
-	err  error
+	epoch uint64
+	name  string
+	err   error
 }
 
 type volumeCreateDoneMsg struct {
-	name string
-	err  error
+	epoch uint64
+	name  string
+	err   error
 }
 
 type imageTagsMsg struct {
@@ -1399,6 +1425,7 @@ func (s *appSettings) applyPersisted(persisted config.Settings) {
 	}
 	s.AIModel = persisted.AIModel
 	s.AIAPIKey = persisted.AIAPIKey
+	s.AIKeyScope = persisted.AIKeyScope
 	s.AIBaseURL = persisted.AIBaseURL
 }
 
@@ -1427,6 +1454,7 @@ func (s appSettings) persisted() config.Settings {
 		AIProvider:       s.AIProvider.String(),
 		AIModel:          s.AIModel,
 		AIAPIKey:         s.AIAPIKey,
+		AIKeyScope:       s.AIKeyScope,
 		AIBaseURL:        s.AIBaseURL,
 	}
 }
@@ -1666,9 +1694,8 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.restoreLogViewState(msg.container.ID)
 		if m.mode == activityStats {
-			m.statsLoading = true
-			m.statsErr = nil
-			return m, m.loadStatsCmd(msg.container.ID)
+			cmd := m.startStatsCmd(msg.container.ID)
+			return m, cmd
 		}
 		if !selectionChanged && m.logChan != nil {
 			return m, nil
@@ -1699,7 +1726,11 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.logChan = make(chan string, 256)
 		m.logCancel = msg.cancel
-		go forwardLogs(msg.lines, m.logChan, msg.done)
+		go func(out chan<- string) {
+			// Releases the stream's context once its last line is delivered.
+			defer msg.cancel()
+			forwardLogs(msg.lines, out, msg.done)
+		}(m.logChan)
 		return m, tickLogs()
 	case stackLogsStartedMsg:
 		if msg.epoch != m.systemEpoch || msg.project != m.stackLogs {
@@ -1820,7 +1851,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tickOmarchyTheme()
 	case statsMsg:
-		if msg.epoch != m.systemEpoch || msg.stats.ID != m.selectedID {
+		if msg.epoch != m.systemEpoch || msg.generation != m.statsGeneration || msg.stats.ID != m.selectedID {
 			return m, nil
 		}
 		m.statsLoading = false
@@ -1833,7 +1864,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.appendStats(msg.stats)
 		return m, m.nextStatsTickCmd(msg.stats.ID)
 	case statsTickMsg:
-		if m.mode != activityStats || msg.id != m.selectedID || m.statsLoading {
+		if m.mode != activityStats || msg.generation != m.statsGeneration || msg.id != m.selectedID || m.statsLoading {
 			return m, nil
 		}
 		// Deliberately does NOT re-arm statsLoading here: it should only be
@@ -1863,7 +1894,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case dashboardTickMsg:
-		if m.overlay != overlayDashboard {
+		if m.overlay != overlayDashboard || msg.generation != m.dashboardGeneration {
 			return m, nil
 		}
 		// Snapshot the fleet aggregate once per interval (the responses
@@ -1905,6 +1936,11 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.actionProgress = nil
 		m.actionProgressText = ""
 		m.actionProgressPercent = 0
+		if msg.epoch != m.systemEpoch {
+			m.status, m.statusErr = msg.kind.label()+" of "+msg.system.Name+" not finished: sudo needs a password there; its containers were already stopped", true
+			return m, nil
+		}
+		m.hostPowerSystem = msg.system
 		m.hostPowerKind = msg.kind
 		m.hostPowerPasswordError = msg.err.Error()
 		m.hostPowerPassword = clearPasswordBuffer(m.hostPowerPassword)
@@ -2001,6 +2037,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// starved, leaving a successful edit stuck at "finishing … 0%".
 		return m.finishCreateDone(msg)
 	case imageListMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.imageLoading = false
 		m.imageError = ""
 		if msg.err != nil {
@@ -2012,6 +2051,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.imageCursor = clamp(m.imageCursor, 0, max(0, len(m.imageItems)-1))
 		return m, nil
 	case imageRemoveDoneMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.imageRemoving = false
 		m.imageConfirming = false
 		removed := make(map[string]bool, len(msg.removed))
@@ -2077,6 +2119,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.imagePullDraft = ""
 		return m, m.loadImagesCmd()
 	case networkListMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.networkLoading = false
 		m.networkError = ""
 		if msg.err != nil {
@@ -2088,6 +2133,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.networkCursor = clamp(m.networkCursor, 0, max(0, len(m.networkItems)-1))
 		return m, nil
 	case networkRemoveDoneMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.networkRemoving = false
 		m.networkConfirming = false
 		removed := make(map[string]bool, len(msg.removed))
@@ -2112,6 +2160,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshCmd()
 	case volumeListMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.volumeLoading = false
 		m.volumeError = ""
 		if msg.err != nil {
@@ -2123,6 +2174,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.volumeCursor = clamp(m.volumeCursor, 0, max(0, len(m.volumeItems)-1))
 		return m, nil
 	case volumeRemoveDoneMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.volumeRemoving = false
 		m.volumeConfirming = false
 		removed := make(map[string]bool, len(msg.removed))
@@ -2147,6 +2201,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refreshCmd()
 	case networkCreateDoneMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.networkCreating = false
 		if msg.err != nil {
 			m.networkError = friendlyDockerError(msg.err)
@@ -2158,6 +2215,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.networkResult = "created network " + msg.name
 		return m, m.loadNetworksCmd()
 	case volumeCreateDoneMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		m.volumeCreating = false
 		if msg.err != nil {
 			m.volumeError = friendlyDockerError(msg.err)
@@ -2168,6 +2228,8 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.volumeError = ""
 		m.volumeResult = "created volume " + msg.name
 		return m, m.loadVolumesCmd()
+	case composeStackSaveMsg:
+		return m.handleComposeStackSaveMsg(msg)
 	case composeLibraryOpenMsg:
 		return m.handleComposeLibraryOpenMsg(msg)
 	case composeCatalogImportMsg:
@@ -2205,6 +2267,10 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status, m.statusErr = "yanked "+msg.pc.Name, false
 		return m, nil
 	case pastePlanMsg:
+		if msg.epoch != m.systemEpoch {
+			m.status, m.statusErr = "paste was checked against another system — press P again", true
+			return m, nil
+		}
 		if msg.err != nil {
 			m.status, m.statusErr = "paste: "+friendlyDockerError(msg.err), true
 			return m, nil
@@ -2214,6 +2280,9 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.overlay = overlayPaste
 		return m, nil
 	case bindRedirectDoneMsg:
+		if msg.epoch != m.systemEpoch {
+			return m, nil
+		}
 		if msg.fromForm && (m.overlay != overlayCreate || !m.createDraft.Pasting || m.createDraft.Mounts != msg.formMounts) {
 			m.status, m.statusErr = "mounts changed while redirecting — press t again to use the current draft", true
 			return m, nil
@@ -2256,28 +2325,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case createOverrideCheckMsg:
-		if m.overlay == overlayCreate && m.createDraft.Mode == createModeCompose && m.createDraft.Service == msg.service && m.createDraft.ComposeFile == msg.base {
-			m.createDraft.BaseFileMissing = msg.baseFileMissing
-			if msg.found {
-				m.createDraft.OverrideRaw = msg.content
-				m.createDraft.OverrideRawSet = true
-				m.createDraft.OverrideLoaded = true
-				m.createDraft.OverrideRawBase = false
-				// Same async-load-races-user-edits case as
-				// createSelectedComposeFileMsg below, for the "an override
-				// already exists" branch: skip repopulating when a field has
-				// already diverged from the baseline.
-				if !m.createDraft.composeContentChanged() {
-					m.createDraft.loadFields(msg.content)
-				}
-				m.status, m.statusErr = "loaded existing override for "+msg.service, false
-			} else if msg.baseFileMissing && m.createDraft.Editing {
-				// Only the edit/adopt flow is about an existing container; a
-				// fresh create draft must not inherit the selection's shape.
-				m.backfillAdoptDraft(m.selectedContainer())
-			}
-		}
-		return m, nil
+		return m.handleOverrideCheckMsg(msg)
 	case composeLayersMsg:
 		if msg.epoch != m.systemEpoch || m.overlay != overlayCreate || !m.createDraft.layersLoading || m.createDraft.ComposeFile != msg.base || m.createDraft.Service != msg.service {
 			return m, nil
@@ -2294,7 +2342,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case createStackFileCheckMsg:
-		if m.overlay != overlayCreate || m.createDraft.Project != msg.project {
+		if msg.epoch != m.systemEpoch || m.overlay != overlayCreate || m.createDraft.Project != msg.project || m.createDraft.ComposeFile != msg.path {
 			return m, nil
 		}
 		if msg.err != nil {
@@ -2307,47 +2355,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status, m.statusErr = "loaded "+msg.project+" for editing", false
 		return m, nil
 	case createSelectedComposeFileMsg:
-		if m.overlay != overlayCreate || m.createDraft.Mode != createModeCompose || m.createDraft.ComposeFile != msg.path {
-			return m, nil
-		}
-		if msg.err != nil {
-			m.status, m.statusErr = "loading "+msg.path+": "+friendlyDockerError(msg.err), true
-			return m, nil
-		}
-		if m.createDraft.OverrideRawSet {
-			return m, nil
-		}
-		serviceNames := allOverrideServiceNames(msg.content)
-		if len(serviceNames) == 1 {
-			m.createDraft.OverrideRaw = msg.content
-			m.createDraft.OverrideRawSet = true
-			m.createDraft.OverrideLoaded = true
-			m.createDraft.OverrideRawBase = true
-			// Don't clobber fields the user already started editing with this
-			// (possibly slower, over SSH) load's version — see createDraft's
-			// baseline. The structural OverrideRaw/OverrideRawSet/... fields
-			// above are still recorded regardless, so the eventual save-back
-			// knows this is a real base-file-defined service either way.
-			if !m.createDraft.composeContentChanged() {
-				m.createDraft.loadFields(msg.content)
-				m.revalidateCreateField()
-			}
-			m.status, m.statusErr = "loaded compose service from "+filepath.Base(msg.path), false
-			return m, nil
-		}
-		if len(serviceNames) <= 1 {
-			return m, nil
-		}
-		m.createDraft.OverrideRaw = msg.content
-		m.createDraft.OverrideRawSet = true
-		m.createDraft.OverrideLoaded = true
-		m.createDraft.OverrideRawBase = true
-		if !m.createDraft.composeContentChanged() {
-			m.createDraft.loadFields(msg.content)
-			m.revalidateCreateField()
-		}
-		m.status, m.statusErr = "loaded compose stack from "+filepath.Base(msg.path), false
-		return m, nil
+		return m.handleSelectedComposeFileMsg(msg)
 	case createFileBrowseMsg:
 		m.createFileLoading = false
 		m.createFileCursor = 0
@@ -2681,9 +2689,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = activityStats
 		if selected := m.selectedContainer(); selected != nil {
 			m.selectedID = selected.ID
-			m.statsLoading = true
-			m.statsErr = nil
-			return m, m.loadStatsCmd(selected.ID)
+			cmd := m.startStatsCmd(selected.ID)
+			return m, cmd
 		}
 	case "D":
 		m.captureDeleteTarget()
@@ -3132,6 +3139,7 @@ func (m *Model) openReplicate() {
 		return
 	}
 	if selected := m.selectedContainer(); selected != nil {
+		m.actionTarget = selected
 		m.overlay = overlayReplicate
 	}
 }
@@ -3215,7 +3223,7 @@ func (m Model) startDeleteStack(project string) (tea.Model, tea.Cmd) {
 // removing first would leave the user with neither container when it
 // doesn't.
 func (m Model) startReplicate() (tea.Model, tea.Cmd) {
-	selected := m.selectedContainer()
+	selected := m.actionTarget
 	if selected == nil {
 		return m, nil
 	}
@@ -3278,10 +3286,12 @@ func restartPolicyIndex(policy string) int {
 // Inspector's "Restart" field (handleKey's enter case) — the field that
 // previously only opened the read-only value viewer.
 func (m Model) openRestartPolicy() (tea.Model, tea.Cmd) {
-	if m.selectedContainer() == nil {
+	target := m.inspectedContainer()
+	if target == nil {
 		return m, nil
 	}
-	m.restartPolicyCursor = restartPolicyIndex(m.selected.RestartPolicy)
+	m.actionTarget = target
+	m.restartPolicyCursor = restartPolicyIndex(target.RestartPolicy)
 	m.overlay = overlayRestartPolicy
 	return m, nil
 }
@@ -3311,7 +3321,7 @@ func (m Model) handleRestartPolicyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // existing retry cap (Docker only honors MaximumRetryCount for on-failure);
 // every other policy passes 0, which Docker ignores.
 func (m Model) applyRestartPolicy() (tea.Model, tea.Cmd) {
-	selected := m.selectedContainer()
+	selected := m.actionTarget
 	if selected == nil {
 		m.overlay = overlayNone
 		return m, nil
@@ -3426,10 +3436,11 @@ func resourceLimitDraft(kind string, n int64) string {
 // openResourceLimit opens the resource editor for an Inspector Limits field
 // ("cpu" or "memory"), preseeded with the container's current value.
 func (m Model) openResourceLimit(kind string) (tea.Model, tea.Cmd) {
-	selected := m.selectedContainer()
+	selected := m.inspectedContainer()
 	if selected == nil || (kind != "cpu" && kind != "memory") {
 		return m, nil
 	}
+	m.actionTarget = selected
 	m.resourceLimitKind = kind
 	m.resourceLimitErr = ""
 	if kind == "cpu" {
@@ -3469,7 +3480,7 @@ func (m Model) handleResourceLimitKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // inside it (resourceLimitErr); success closes it and reuses actionDoneMsg's
 // status/refresh path.
 func (m Model) applyResourceLimit() (tea.Model, tea.Cmd) {
-	selected := m.selectedContainer()
+	selected := m.actionTarget
 	if selected == nil {
 		m.overlay = overlayNone
 		m.resourceLimitKind = ""
@@ -3688,7 +3699,7 @@ func (m Model) settingsTextFieldValue(label string) string {
 	case "AI model":
 		return m.settingsDraft.AIModel
 	case "AI API key":
-		return m.settingsDraft.AIAPIKey
+		return m.settingsDraft.storedAIKey()
 	case "AI base URL":
 		return m.settingsDraft.AIBaseURL
 	default:
@@ -3717,9 +3728,9 @@ func (m *Model) setSettingsTextFieldValue(label, value string) {
 	case "AI model":
 		m.settingsDraft.AIModel = value
 	case "AI API key":
-		m.settingsDraft.AIAPIKey = value
+		m.settingsDraft.setAIKey(value)
 	case "AI base URL":
-		m.settingsDraft.AIBaseURL = value
+		m.settingsDraft.setAIBaseURL(value)
 	}
 }
 
@@ -3954,7 +3965,7 @@ func (m *Model) startAddSystem() {
 		Name:         fmt.Sprintf("remote %d", next),
 		Kind:         "ssh",
 		RemoteSocket: "/var/run/docker.sock",
-		LocalSocket:  filepath.Join(os.TempDir(), fmt.Sprintf("whatthedock-remote-%d.sock", next)),
+		// LocalSocket stays blank: saving derives it from the endpoint.
 	}
 	m.systemDraftNew = true
 	m.systemDraftPassword = ""
@@ -3964,21 +3975,18 @@ func (m *Model) startAddSystem() {
 	m.systemMode = systemModeEdit
 }
 
-// nextFreeRemoteNumber is the lowest N for which neither "remote-N" nor its
-// tunnel socket belongs to an existing system. It can't be len(systems)+1:
-// once a system has been deleted that lands on a number still in use, and two
-// systems with one ID share a tunnel socket and a keychain entry — saving the
-// second one's password would overwrite the first's.
+// nextFreeRemoteNumber is the lowest N for which no existing system is
+// "remote-N". It can't be len(systems)+1: once a system has been deleted that
+// lands on a number still in use, and two systems with one ID share a
+// keychain entry — saving the second one's password would overwrite the
+// first's.
 func (m Model) nextFreeRemoteNumber() int {
 	taken := map[string]bool{}
 	for _, system := range m.systems {
 		taken[system.ID] = true
-		taken[system.LocalSocket] = true
 	}
 	for n := 1; ; n++ {
-		id := fmt.Sprintf("remote-%d", n)
-		socket := filepath.Join(os.TempDir(), fmt.Sprintf("whatthedock-remote-%d.sock", n))
-		if !taken[id] && !taken[socket] {
+		if !taken[fmt.Sprintf("remote-%d", n)] {
 			return n
 		}
 	}
@@ -4061,13 +4069,6 @@ func (m *Model) toggleSystemKind() {
 	}
 	if m.systemDraft.RemoteSocket == "" {
 		m.systemDraft.RemoteSocket = "/var/run/docker.sock"
-	}
-	if m.systemDraft.LocalSocket == "" {
-		id := m.systemDraft.ID
-		if id == "" {
-			id = "remote"
-		}
-		m.systemDraft.LocalSocket = filepath.Join(os.TempDir(), "whatthedock-"+id+".sock")
 	}
 }
 
@@ -4199,9 +4200,17 @@ func (m *Model) setSystemFieldValue(value string) {
 	}
 }
 
+// normalizeSystem fills in a single system's defaults.
+func normalizeSystem(system config.System) config.System {
+	return config.NormalizeSystems(config.Settings{ActiveSystem: system.ID, Systems: []config.System{system}}).Systems[0]
+}
+
 func (m *Model) saveSystemDraft() {
-	m.systemDraft = config.NormalizeSystems(config.Settings{ActiveSystem: m.systemDraft.ID, Systems: []config.System{m.systemDraft}}).Systems[0]
-	if err := validateSystem(m.systemDraft); err != nil {
+	// The form keeps the user's own draft until the save succeeds: the default
+	// socket belongs to one endpoint, and a rejected draft's endpoint is likely
+	// to be edited next.
+	draft := normalizeSystem(m.systemDraft)
+	if err := validateSystem(draft); err != nil {
 		m.status, m.statusErr = "system: "+err.Error(), true
 		return
 	}
@@ -4209,7 +4218,7 @@ func (m *Model) saveSystemDraft() {
 		// Checked before anything is written to the keychain: a duplicate ID
 		// would store this password over the other system's.
 		for _, existing := range m.systems {
-			if existing.ID == m.systemDraft.ID {
+			if existing.ID == draft.ID {
 				m.status, m.statusErr = fmt.Sprintf("system: id %q is already used by %q", existing.ID, existing.Name), true
 				return
 			}
@@ -4220,24 +4229,26 @@ func (m *Model) saveSystemDraft() {
 	// non-empty retype writes anything. A store failure (no keychain
 	// backend available, etc.) aborts the save rather than silently
 	// persisting a system that can never actually connect.
-	if m.systemDraft.SSHAuth == "keychain" && m.systemDraftPassword != "" && m.storePassword != nil {
-		if err := m.storePassword(m.systemDraft.ID, m.systemDraftPassword); err != nil {
+	if draft.SSHAuth == "keychain" && m.systemDraftPassword != "" && m.storePassword != nil {
+		if err := m.storePassword(draft.ID, m.systemDraftPassword); err != nil {
 			m.status, m.statusErr = "system: "+err.Error(), true
 			return
 		}
 		m.systemDraftPassword = ""
 	}
 	if m.systemDraftNew {
-		m.systems = append(m.systems, m.systemDraft)
+		m.systems = append(m.systems, draft)
 		m.systemsCursor = len(m.systems) - 1
 	} else {
 		index := clamp(m.systemsCursor, 0, len(m.systems)-1)
-		previous, draft := m.systems[index], m.systemDraft
-		if previous.Kind == "ssh" && draft.Kind == "ssh" && draft.LocalSocket == previous.LocalSocket &&
-			(systems.SSHTarget(draft) != systems.SSHTarget(previous) || draft.SSHPort != previous.SSHPort || draft.RemoteSocket != previous.RemoteSocket) {
+		previous := m.systems[index]
+		if draft.Kind == "ssh" && draft.LocalSocket == previous.LocalSocket &&
+			(previous.Kind != "ssh" || systems.SSHTarget(draft) != systems.SSHTarget(previous) || draft.SSHPort != previous.SSHPort || draft.RemoteSocket != previous.RemoteSocket) {
 			// The previous forward can outlive the UI. Keep a changed
-			// endpoint from adopting a live socket owned by that forward.
-			m.systemDraft.LocalSocket = filepath.Join(os.TempDir(), fmt.Sprintf("whatthedock-%s-%x.sock", safeComposeFilename(draft.ID), time.Now().UnixNano()))
+			// endpoint from adopting a live socket owned by that forward. A
+			// local system can still carry the socket of its earlier SSH setup.
+			draft.LocalSocket = ""
+			draft = normalizeSystem(draft)
 		}
 		if previous.Kind == "ssh" && previous.SSHAuth == "keychain" && m.forgetPassword != nil &&
 			(draft.Kind != "ssh" || draft.SSHAuth != "keychain") {
@@ -4246,8 +4257,9 @@ func (m *Model) saveSystemDraft() {
 			// system with the same ID would silently pick up).
 			_ = m.forgetPassword(previous.ID)
 		}
-		m.systems[index] = m.systemDraft
+		m.systems[index] = draft
 	}
+	m.systemDraft = draft
 	m.systemMode = systemModeList
 	m.saveSettings()
 }
@@ -4457,6 +4469,9 @@ func systemAuthLabel(auth string) string {
 
 func (m *Model) resetDockerState() {
 	m.deleteContainer, m.deleteProject, m.deleteFiles = nil, "", nil
+	m.actionTarget = nil
+	m.pastePlan = nil
+	m.imageItems, m.networkItems, m.volumeItems = nil, nil, nil
 	m.clearMarks()
 	m.loading = true
 	m.snapshot = domain.Snapshot{}
@@ -4617,9 +4632,8 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 		m.mode = activityStats
 		if selected := m.selectedContainer(); selected != nil {
 			m.selectedID = selected.ID
-			m.statsLoading = true
-			m.statsErr = nil
-			return m, m.loadStatsCmd(selected.ID)
+			cmd := m.startStatsCmd(selected.ID)
+			return m, cmd
 		}
 	case actions.OpenCopy:
 		m.openCopyOverlay()
@@ -4681,6 +4695,7 @@ func (m Model) openAboutOverlay() (tea.Model, tea.Cmd) {
 // load-on-entry shape as opening the single-container Stats pane.
 func (m Model) openDashboardOverlay() (tea.Model, tea.Cmd) {
 	m.overlay = overlayDashboard
+	m.dashboardGeneration++ // retires a tick still pending from an earlier visit
 	m.dashboardCursor = 0
 	m.dashboardCursorID = domain.ResourceID{}
 	m.dashboardCursorActive = false
@@ -4950,7 +4965,7 @@ func (m Model) settingsRows() []settingsRow {
 		{label: "AI", kind: settingsRowSection},
 		{label: "AI provider", value: settings.AIProvider.String()},
 		{label: "AI model", value: emptyAs(short(settings.AIModel, 30), "(provider default)"), kind: settingsRowText},
-		{label: "AI API key", value: maskedSecret(settings.AIAPIKey), kind: settingsRowSecretText},
+		{label: "AI API key", value: maskedSecret(settings.storedAIKey()), kind: settingsRowSecretText},
 	}
 	if settings.AIProvider == aiProviderCustom {
 		rows = append(rows, settingsRow{label: "AI base URL", value: emptyAs(short(settings.AIBaseURL, 30), "(not set)"), kind: settingsRowText})
@@ -6144,6 +6159,17 @@ func (m Model) selectedContainer() *domain.Container {
 	return nil
 }
 
+// inspectedContainer is the selected container's full inspect result, or nil
+// until it has loaded. Tree rows come from Docker's list call, which leaves
+// out resource limits and the restart retry cap.
+func (m Model) inspectedContainer() *domain.Container {
+	selected := m.selectedContainer()
+	if selected == nil || m.selected == nil || m.selected.ID != selected.ID {
+		return nil
+	}
+	return m.selected
+}
+
 func (m Model) buildRows() []treeRow {
 	query := strings.ToLower(strings.TrimSpace(m.filter))
 	matches := func(ctr domain.Container) bool {
@@ -6216,6 +6242,15 @@ func (m *Model) loadSelectedCmd() tea.Cmd {
 	}
 }
 
+// startStatsCmd begins a new stats polling loop. The generation retires any
+// earlier loop whose fetch or tick is still pending, so only one ever runs.
+func (m *Model) startStatsCmd(id domain.ResourceID) tea.Cmd {
+	m.statsGeneration++
+	m.statsLoading = true
+	m.statsErr = nil
+	return m.loadStatsCmd(id)
+}
+
 func (m Model) loadStatsCmd(id domain.ResourceID) tea.Cmd {
 	if id.ID == "" {
 		return nil
@@ -6227,7 +6262,7 @@ func (m Model) loadStatsCmd(id domain.ResourceID) tea.Cmd {
 		if stats.ID.ID == "" {
 			stats.ID = id
 		}
-		return statsMsg{epoch: m.systemEpoch, stats: stats, err: err}
+		return statsMsg{epoch: m.systemEpoch, generation: m.statsGeneration, stats: stats, err: err}
 	}
 }
 
@@ -6239,8 +6274,9 @@ func (m Model) nextStatsTickCmd(id domain.ResourceID) tea.Cmd {
 	if interval <= 0 {
 		interval = defaultSettings().StatsRefresh
 	}
+	generation := m.statsGeneration
 	return tea.Tick(interval, func(time.Time) tea.Msg {
-		return statsTickMsg{id: id}
+		return statsTickMsg{generation: generation, id: id}
 	})
 }
 
@@ -6283,15 +6319,15 @@ func (m Model) dashboardRefreshCmd() tea.Cmd {
 			return msg
 		})
 	}
-	cmds = append(cmds, dashboardTickCmd(m.settings.StatsRefresh))
+	cmds = append(cmds, dashboardTickCmd(m.settings.StatsRefresh, m.dashboardGeneration))
 	return tea.Batch(cmds...)
 }
 
-func dashboardTickCmd(interval time.Duration) tea.Cmd {
+func dashboardTickCmd(interval time.Duration, generation uint64) tea.Cmd {
 	if interval <= 0 {
 		interval = defaultSettings().StatsRefresh
 	}
-	return tea.Tick(interval, func(time.Time) tea.Msg { return dashboardTickMsg{} })
+	return tea.Tick(interval, func(time.Time) tea.Msg { return dashboardTickMsg{generation: generation} })
 }
 
 // statsHistorySamples is how many samples of each metric statsHistory
@@ -6485,7 +6521,7 @@ func (m Model) startLogsCmd(id domain.ResourceID) tea.Cmd {
 			return logsStartedMsg{epoch: m.systemEpoch, id: id, err: err}
 		}
 		lines := make(chan string, 256)
-		go readLogLines(stream, lines, cancel, ctx.Done())
+		go readLogLines(stream, lines, ctx.Done())
 		return logsStartedMsg{epoch: m.systemEpoch, id: id, lines: lines, cancel: cancel, done: ctx.Done()}
 	}
 }
@@ -6532,7 +6568,7 @@ func (m *Model) openStackLogs(project string) tea.Cmd {
 			}
 			started++
 			lines := make(chan string, 64)
-			go readLogLines(stream, lines, func() {}, ctx.Done())
+			go readLogLines(stream, lines, ctx.Done())
 			tag := "[" + ctr.DisplayName() + "] "
 			wg.Add(1)
 			go func() {
@@ -6636,8 +6672,9 @@ func newLogScanner(r io.Reader) *bufio.Scanner {
 	return scanner
 }
 
-func readLogLines(reader io.ReadCloser, lines chan<- string, cancel context.CancelFunc, done <-chan struct{}) {
-	defer cancel()
+// readLogLines closes lines at end of stream and leaves done alone: lines
+// still buffered then have to reach the view.
+func readLogLines(reader io.ReadCloser, lines chan<- string, done <-chan struct{}) {
 	defer close(lines)
 	defer reader.Close()
 	scanner := newLogScanner(reader)

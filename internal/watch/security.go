@@ -100,6 +100,9 @@ func (w *systemWatcher) scanRunning(ctx context.Context, provider app.Provider) 
 		if !ok || report.Stale(info.DBUpdated) || w.deps.Now().Sub(report.ScannedAt) > securityScanEvery {
 			img := vulnscan.Image{ID: id, Name: ctrs[0].Image, RepoDigests: digests[id]}
 			scanCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+			if where.Remote {
+				img.Platform = ui.ScanPlatform(scanCtx, provider, ctrs[0].ID)
+			}
 			fresh, err := vulnscan.ScanImage(scanCtx, scanner, vulnscan.Targets(img, where), nil)
 			cancel()
 			if err != nil {

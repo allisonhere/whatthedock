@@ -11,6 +11,7 @@ import (
 	"github.com/allisonhere/tideui"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	oci "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/allisonhere/whatthedock/internal/actions"
 	"github.com/allisonhere/whatthedock/internal/config"
@@ -234,6 +235,7 @@ func TestVulnSSHScansRegistryCopyFirst(t *testing.T) {
 	model.connectedSystem = config.System{ID: "far", Kind: "ssh", LocalSocket: "/tmp/far.sock"}
 	fp := model.provider.(*fakeProvider)
 	fp.images = []domain.Image{{ID: domain.ResourceID{ID: "sha256:abc123"}, RepoTags: []string{"radarr:latest"}, RepoDigests: []string{"radarr@sha256:feed"}}}
+	model.provider = platformProvider{fakeProvider: fp, platform: oci.Platform{OS: "linux", Architecture: "arm64"}}
 	model.registryLogin = func(host string) (string, string, bool) { return "me", "secret", host == "docker.io" }
 	model, cmd := pressVuln(t, model, "V")
 	model = drainAll(t, model, cmd)

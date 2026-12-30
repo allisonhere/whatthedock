@@ -138,6 +138,12 @@ type Target struct {
 	Username, Password string
 	// Image and ImageID label the report.
 	Image, ImageID string
+	// Platform picks the image out of a multi-platform registry reference;
+	// the scanner assumes linux/amd64 without it.
+	Platform string
+	// ConfigID is the configuration digest a registry copy must have, when
+	// known. ImageID can't serve: some daemons use a manifest digest there.
+	ConfigID string
 }
 
 // ScanError is a failed scan with the scanner's own explanation.
@@ -167,6 +173,9 @@ func (t Trivy) Scan(ctx context.Context, target Target, progress func(Progress))
 	switch target.Source {
 	case SourceRegistry:
 		args = append(args, "--image-src", "remote")
+		if target.Platform != "" {
+			args = append(args, "--platform", target.Platform)
+		}
 		if target.Username != "" {
 			env = append(env, "TRIVY_USERNAME="+target.Username, "TRIVY_PASSWORD="+target.Password)
 		}
@@ -191,6 +200,9 @@ func (t Trivy) Scan(ctx context.Context, target Target, progress func(Progress))
 	report, err := ParseTrivy(out)
 	if err != nil {
 		return Report{}, err
+	}
+	if target.Source == SourceRegistry && target.ConfigID != "" && report.ImageID != "" && report.ImageID != target.ConfigID {
+		return Report{}, &ScanError{Message: "the registry copy is a different image or platform"}
 	}
 	if target.ImageID != "" {
 		report.ImageID = target.ImageID

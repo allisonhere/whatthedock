@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -100,11 +101,40 @@ func baseURL(host string) string {
 	if isDockerHub(host) {
 		host = hubRegistryHost
 	}
-	if strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.") {
+	if isLoopback(host) {
 		return "http://" + host
 	}
 	return "https://" + host
 }
+
+// isLoopback matches whole hosts, so "localhost.example.com" never gets a
+// saved login over plain HTTP.
+func isLoopback(host string) bool {
+	name, _, _ := strings.Cut(host, ":")
+	return name == "localhost" || strings.HasPrefix(name, "127.") && net.ParseIP(name) != nil
+}
+
+// trustedIssuer reports whether a token realm may be sent the login saved for
+// host. Anonymous challenges can use a separate auth host, but a password goes
+// only to the registry itself or a known issuer. origin is the registry's own
+// URL; its scheme must match too, so an HTTPS registry can't move the login to
+// plain HTTP.
+func trustedIssuer(host string, origin, realm *url.URL) bool {
+	if realm.User != nil || realm.Host == "" {
+		return false
+	}
+	if realm.Scheme == origin.Scheme && realm.Host == origin.Host {
+		return true
+	}
+	return realm.Scheme == "https" &&
+		(isDockerHub(host) && realm.Host == "auth.docker.io" ||
+			host == "ghcr.io" && realm.Host == "ghcr.io" ||
+			host == "registry.gitlab.com" && realm.Host == "gitlab.com")
+}
+
+// refuseRedirect keeps a request that carries credentials at the host it was
+// meant for.
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // ListTags returns the tags of the repository named by ref, in the order the
 // registry reports them. An empty list is not an error.
@@ -118,9 +148,20 @@ func (c Client) ListTags(ctx context.Context, ref string) ([]string, error) {
 		user, pass, hasLogin = c.Login(LoginHost(host))
 	}
 	tagsURL := baseURL(host) + "/v2/" + repo + "/tags/list?n=" + strconv.Itoa(tagsPageSize)
+	origin, err := url.Parse(tagsURL)
+	if err != nil {
+		return nil, fmt.Errorf("registry: %q is not a valid repository", ref)
+	}
+	// loginFor drops the login for a realm that must not see it; the token is
+	// then fetched anonymously.
+	loginFor := func(realm string) bool {
+		u, err := url.Parse(realm)
+		return err == nil && hasLogin && trustedIssuer(LoginHost(host), origin, u)
+	}
 
 	authorization := ""
 	if isDockerHub(host) {
+		hasLogin = loginFor(hubAuthURL)
 		token, err := c.bearerToken(ctx, hubAuthURL, "registry.docker.io", "repository:"+repo+":pull", user, pass, hasLogin)
 		if err != nil {
 			return nil, err
@@ -142,6 +183,7 @@ func (c Client) ListTags(ctx context.Context, ref string) ([]string, error) {
 			if scope == "" {
 				scope = "repository:" + repo + ":pull"
 			}
+			hasLogin = loginFor(params["realm"])
 			token, err := c.bearerToken(ctx, params["realm"], params["service"], scope, user, pass, hasLogin)
 			if err != nil {
 				return nil, err
@@ -177,10 +219,9 @@ func (c Client) ListTags(ctx context.Context, ref string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	first, _ := url.Parse(tagsURL)
 	for page := 1; next != "" && page < maxTagsPages; page++ {
 		// Never follow a Link to another host: the request carries our token.
-		if u, err := url.Parse(next); err != nil || first == nil || u.Host != first.Host {
+		if u, err := url.Parse(next); err != nil || u.Host != origin.Host || u.Scheme != origin.Scheme {
 			break
 		}
 		more, following, err := c.nextTagsPage(ctx, next, authorization)
@@ -250,10 +291,17 @@ func (c Client) get(ctx context.Context, u, authorization string) (*http.Respons
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	client := *c.httpClient()
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
+		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 4 || next.URL.Scheme != req.URL.Scheme || next.URL.Host != req.URL.Host {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
 	}
-	resp, err := c.httpClient().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("registry: %w", err)
 	}
@@ -282,10 +330,12 @@ func (c Client) bearerToken(ctx context.Context, realm, service, scope, user, pa
 	if err != nil {
 		return "", err
 	}
+	client := *c.httpClient()
 	if hasLogin {
 		req.SetBasicAuth(user, pass)
+		client.CheckRedirect = refuseRedirect
 	}
-	resp, err := c.httpClient().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("registry: auth: %w", err)
 	}

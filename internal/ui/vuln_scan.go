@@ -11,8 +11,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/config"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/imageupdates"
 	"github.com/allisonhere/whatthedock/internal/systems"
 	"github.com/allisonhere/whatthedock/internal/vulnscan"
 )
@@ -194,11 +196,27 @@ func (m Model) vulnScanning(key string) (running, queued bool) {
 	return false, false
 }
 
+// ScanPlatform asks the daemon which platform a container's image is for, as
+// the scanner takes it; "" when it can't tell, which keeps the scan on the
+// daemon's own copy.
+func ScanPlatform(ctx context.Context, provider app.Provider, id domain.ResourceID) string {
+	source, ok := provider.(imageupdates.Source)
+	if !ok {
+		return ""
+	}
+	inventory, err := source.UpdateInventory(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return vulnscan.PlatformName(inventory.Platform)
+}
+
 // vulnImageFor builds the scan request for a container's image. RepoDigests
-// come from the image list (a container summary doesn't carry them); they
-// matter only on SSH systems, where the registry copy is scanned first.
-func (m Model) vulnImageFor(ctr domain.Container, images []domain.Image) vulnscan.Image {
-	img := vulnscan.Image{ID: ctr.ImageID, Name: ctr.Image}
+// come from the image list and platforms (by image ID) from the daemon (a
+// container summary doesn't carry them); they matter only on SSH systems,
+// where the registry copy is scanned first.
+func (m Model) vulnImageFor(ctr domain.Container, images []domain.Image, platforms map[string]string) vulnscan.Image {
+	img := vulnscan.Image{ID: ctr.ImageID, Name: ctr.Image, Platform: platforms[ctr.ImageID]}
 	for _, i := range images {
 		if i.ID.ID == ctr.ImageID {
 			img.RepoDigests = i.RepoDigests
@@ -220,7 +238,7 @@ func (m Model) vulnWhere() vulnscan.Where {
 }
 
 // vulnJobs groups containers by image, skipping any without an image ID.
-func (m Model) vulnJobs(containers []domain.Container, images []domain.Image) []vulnJob {
+func (m Model) vulnJobs(containers []domain.Container, images []domain.Image, platforms map[string]string) []vulnJob {
 	where := m.vulnWhere()
 	seen := map[string]bool{}
 	var jobs []vulnJob
@@ -229,7 +247,7 @@ func (m Model) vulnJobs(containers []domain.Container, images []domain.Image) []
 			continue
 		}
 		seen[ctr.ImageID] = true
-		img := m.vulnImageFor(ctr, images)
+		img := m.vulnImageFor(ctr, images, platforms)
 		jobs = append(jobs, vulnJob{key: img.ID, label: emptyAs(img.Name, short(img.ID, 19)), targets: vulnscan.Targets(img, where)})
 	}
 	return jobs
@@ -240,13 +258,14 @@ type vulnImagesMsg struct {
 	epoch      uint64
 	containers []domain.Container
 	images     []domain.Image
+	platforms  map[string]string // by image ID
 	front      bool
 	auto       bool
 }
 
-// scanContainersCmd fetches the image list (for repository digests) and
-// then queues the containers' images. front puts them ahead of the queue,
-// for the one the user is looking at.
+// scanContainersCmd fetches the image list (for repository digests) and the
+// images' platforms, and then queues the containers' images. front puts them
+// ahead of the queue, for the one the user is looking at.
 func (m *Model) scanContainersCmd(containers []domain.Container, front, auto bool) tea.Cmd {
 	m.ensureVulnScanner()
 	if m.vulns.scanner == nil {
@@ -259,12 +278,18 @@ func (m *Model) scanContainersCmd(containers []domain.Container, front, auto boo
 	remote := m.connectedSystem.Kind == "ssh"
 	return func() tea.Msg {
 		var images []domain.Image
+		platforms := map[string]string{}
 		if remote && provider != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			images, _ = provider.Images(ctx)
+			for _, ctr := range containers {
+				if _, known := platforms[ctr.ImageID]; !known && ctr.ImageID != "" {
+					platforms[ctr.ImageID] = ScanPlatform(ctx, provider, ctr.ID)
+				}
+			}
 			cancel()
 		}
-		return vulnImagesMsg{epoch: epoch, containers: containers, images: images, front: front, auto: auto}
+		return vulnImagesMsg{epoch: epoch, containers: containers, images: images, platforms: platforms, front: front, auto: auto}
 	}
 }
 
@@ -272,7 +297,7 @@ func (m *Model) acceptVulnImages(msg vulnImagesMsg) tea.Cmd {
 	if msg.epoch != m.systemEpoch {
 		return nil
 	}
-	jobs := m.vulnJobs(msg.containers, msg.images)
+	jobs := m.vulnJobs(msg.containers, msg.images, msg.platforms)
 	var add []vulnJob
 	for _, j := range jobs {
 		if msg.auto {

@@ -268,3 +268,66 @@ func TestNormalizeSystemsGeneratedIDAvoidsExplicit(t *testing.T) {
 		t.Fatalf("explicit id = %q, want it left untouched", settings.Systems[1].ID)
 	}
 }
+
+// A save that can't be completed must leave the previous settings readable;
+// writing in place truncated them first. A hard link sees an in-place write
+// but not a replacement.
+func TestSaveSettingsReplacesTheFileInsteadOfTruncatingIt(t *testing.T) {
+	dir := t.TempDir()
+	path, before := filepath.Join(dir, "settings.json"), filepath.Join(dir, "before")
+	if err := SaveSettings(path, Settings{Theme: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, before); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	if err := SaveSettings(path, Settings{Theme: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := LoadSettings(before)
+	if err != nil || old.Theme != "old" {
+		t.Fatalf("original file = %q (err %v), want it untouched by the save", old.Theme, err)
+	}
+	if saved, err := LoadSettings(path); err != nil || saved.Theme != "new" {
+		t.Fatalf("saved theme = %q (err %v), want new", saved.Theme, err)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".settings-*")); len(leftovers) != 0 {
+		t.Fatalf("temporary files left behind: %v", leftovers)
+	}
+}
+
+func TestSaveSettingsKeepsASymlinkedSettingsFile(t *testing.T) {
+	for name, existing := range map[string]string{"existing target": "{}", "corrupt target": "{bad", "dangling": ""} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dotfiles := filepath.Join(root, "dotfiles")
+			if err := os.Mkdir(dotfiles, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(dotfiles, "wtd.json")
+			if existing != "" {
+				if err := os.WriteFile(target, []byte(existing), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(root, "settings.json")
+			if err := os.Symlink(filepath.Join("dotfiles", "wtd.json"), link); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveSettings(link, Settings{Theme: "new"}); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("settings.json is no longer a symlink (err %v)", err)
+			}
+			if saved, err := LoadSettings(target); err != nil || saved.Theme != "new" {
+				t.Fatalf("target theme = %q (err %v), want new", saved.Theme, err)
+			}
+			if name == "corrupt target" {
+				if backup, err := os.ReadFile(target + ".corrupt"); err != nil || string(backup) != existing {
+					t.Fatalf("backup = %q (err %v), want the corrupt original", backup, err)
+				}
+			}
+		})
+	}
+}

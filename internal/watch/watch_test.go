@@ -2,11 +2,13 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/opencontainers/go-digest"
@@ -26,9 +28,12 @@ type fakeProvider struct {
 	events     chan domain.ContainerEvent
 	containers []domain.Container
 	inspect    domain.Container
+	pingErr    error
+	closed     func()
 }
 
-func (f *fakeProvider) Host() domain.Host { return domain.Host{ID: "local", Name: "local"} }
+func (f *fakeProvider) Ping(context.Context) error { return f.pingErr }
+func (f *fakeProvider) Host() domain.Host          { return domain.Host{ID: "local", Name: "local"} }
 func (f *fakeProvider) Events(context.Context) (<-chan domain.ContainerEvent, error) {
 	return f.events, nil
 }
@@ -38,7 +43,12 @@ func (f *fakeProvider) Snapshot(context.Context) (domain.Snapshot, error) {
 func (f *fakeProvider) Container(context.Context, domain.ResourceID) (domain.Container, error) {
 	return f.inspect, nil
 }
-func (f *fakeProvider) Close() error { return nil }
+func (f *fakeProvider) Close() error {
+	if f.closed != nil {
+		f.closed()
+	}
+	return nil
+}
 
 type sink struct {
 	mu   sync.Mutex
@@ -212,5 +222,104 @@ func TestStateSaveConcurrentWriters(t *testing.T) {
 	}
 	if _, err := loadState(path); err != nil {
 		t.Fatalf("state file unreadable after concurrent saves: %v", err)
+	}
+}
+
+func TestSessionWaitsForDeploymentBeforeReturning(t *testing.T) {
+	for _, how := range []string{"service stopped", "event stream ended"} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				web := domain.Container{ID: domain.ResourceID{Host: "local", ID: "w"}, Name: "web", State: domain.StateRunning}
+				provider := &fakeProvider{containers: []domain.Container{web}, events: make(chan domain.ContainerEvent)}
+				var settings config.Settings
+				settings.ImageUpdates.AutoUpdateContainers = "local/web"
+				out := &sink{}
+				w := testWatcher(t, settings, out)
+				w.deps.CheckImages = func(context.Context, app.Provider, []domain.Container, imageupdates.Options) map[domain.ResourceID]imageupdates.Result {
+					return map[domain.ResourceID]imageupdates.Result{web.ID: available(web.ID, "sha256:"+strings.Repeat("a", 64))}
+				}
+				started, finished := make(chan struct{}), false
+				w.deps.Deploy = func(ctx context.Context, _ app.Provider, _ config.System, _ config.Settings, plans []imageupdates.Plan) []imageupdates.Record {
+					close(started)
+					<-ctx.Done()
+					time.Sleep(3 * time.Minute) // the replacement being completed
+					finished = true
+					return []imageupdates.Record{{Plan: plans[0], Result: imageupdates.Recovered}, {Plan: plans[0], Result: imageupdates.Unattempted}}
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan struct{})
+				go func() { w.session(ctx, provider); close(done) }()
+				<-started
+				if how == "service stopped" {
+					cancel()
+				} else {
+					close(provider.events)
+				}
+				<-done
+				if !finished {
+					t.Fatal("session returned in the middle of a deployment")
+				}
+				if got := out.kinds()["autoupdate"]; len(got) != 1 || !strings.Contains(got[0].Title, "rolled back") {
+					t.Fatalf("notifications = %+v, want only the finished deployment", got)
+				}
+			})
+		})
+	}
+}
+
+// Connecting to a stopped local daemon succeeds; only a request shows it.
+func TestRunTreatsUnansweredPingAsUnreachable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		out := &sink{}
+		w := testWatcher(t, config.Settings{}, out)
+		closed := 0
+		provider := &fakeProvider{pingErr: errors.New("daemon isn't running"), closed: func() { closed++ }}
+		connects := 0
+		w.deps.Connect = func(context.Context, config.System) (app.Provider, error) { connects++; return provider, nil }
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		w.run(ctx)
+		// Attempts at 0, 5, 15 and 35 seconds.
+		if connects != 4 || closed != connects {
+			t.Fatalf("connects=%d closed=%d, want 4 backed-off attempts, each closed", connects, closed)
+		}
+		if got := out.kinds()["problem"]; len(got) != 1 || !strings.Contains(got[0].Title, "Can't reach local") {
+			t.Fatalf("problems = %+v, want one alert for the outage", got)
+		}
+	})
+}
+
+func TestRunKeepsBackingOffWhenSessionsEndAtOnce(t *testing.T) {
+	for _, tc := range []struct {
+		lasts time.Duration
+		want  int
+	}{
+		{0, 4},                // at 0, 5, 15 and 35 seconds
+		{2 * time.Minute, 10}, // every 2m5s: a real session resets the backoff
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			w := testWatcher(t, config.Settings{}, &sink{})
+			w.deps.CheckImages = func(context.Context, app.Provider, []domain.Container, imageupdates.Options) map[domain.ResourceID]imageupdates.Result {
+				return nil
+			}
+			connects := 0
+			w.deps.Connect = func(context.Context, config.System) (app.Provider, error) {
+				connects++
+				events := make(chan domain.ContainerEvent)
+				time.AfterFunc(tc.lasts, func() { close(events) })
+				return &fakeProvider{events: events}, nil
+			}
+			limit := time.Minute
+			if tc.lasts > 0 {
+				limit = 20 * time.Minute
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
+			defer cancel()
+			w.run(ctx)
+			if connects != tc.want {
+				t.Fatalf("sessions of %s: %d connects in %s, want %d", tc.lasts, connects, limit, tc.want)
+			}
+		})
 	}
 }

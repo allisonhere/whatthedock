@@ -128,7 +128,7 @@ func TestBackgroundStaysExplicitAcrossScreensAndThemes(t *testing.T) {
 		}},
 		{"about", func(m *Model) { m.overlay = overlayAbout }},
 		{"delete overlay", func(m *Model) { m.overlay = overlayDelete }},
-		{"replicate overlay", func(m *Model) { m.overlay = overlayReplicate }},
+		{"replicate overlay", func(m *Model) { m.openReplicate() }},
 		{"update overlay prompt", func(m *Model) {
 			m.overlay = overlayUpdate
 			m.updateAvailableVersion = "v0.1.9"

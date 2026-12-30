@@ -2004,7 +2004,7 @@ func (m Model) inspectorRows() []inspectorRow {
 	addTitle := func(text string) { rows = append(rows, inspectorRow{kind: inspectorRowTitle, text: text}) }
 	addSection := func(text string) { rows = append(rows, inspectorRow{kind: inspectorRowSection, text: text}) }
 	addField := func(label, value, suffix string, color lipgloss.Color, valueKind string) {
-		rows = append(rows, inspectorRow{kind: inspectorRowField, label: label, display: value, value: value, suffix: suffix, color: color, valueKind: valueKind})
+		rows = append(rows, inspectorRow{kind: inspectorRowField, label: label, display: displaySafe(value), value: value, suffix: suffix, color: color, valueKind: valueKind})
 	}
 	// addFieldFull is addField for a value whose inline display is capped —
 	// formatList/formatMap (Env/Labels, below) silently drop entries past
@@ -2014,7 +2014,7 @@ func (m Model) inspectorRows() []inspectorRow {
 	// the Enter overlay actually surface every entry, not just the first
 	// several.
 	addFieldFull := func(label, display, value, suffix string, color lipgloss.Color, valueKind string) {
-		rows = append(rows, inspectorRow{kind: inspectorRowField, label: label, display: display, value: value, suffix: suffix, color: color, valueKind: valueKind})
+		rows = append(rows, inspectorRow{kind: inspectorRowField, label: label, display: displaySafe(display), value: value, suffix: suffix, color: color, valueKind: valueKind})
 	}
 
 	addTitle(containerTitle(ctr))
@@ -3216,7 +3216,7 @@ func (m Model) replicateOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	prompt := "No container selected."
 	if project := m.replicateProject; project != "" {
 		prompt = "Pull the latest images for stack " + project + " and recreate the services that changed?"
-	} else if selected := m.selectedContainer(); selected != nil {
+	} else if selected := m.actionTarget; selected != nil {
 		target := selected.DisplayName()
 		if selected.Compose.Project != "" {
 			target = selected.Compose.Service
@@ -3352,9 +3352,8 @@ func (m Model) restartPolicyOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	width := min(60, max(40, m.width-8))
 	contentWidth := width - 4
 	lines := make([]string, 0, len(restartPolicyOptions)+3)
-	selected := m.selectedContainer()
-	if selected != nil {
-		lines = append(lines, renderer.Styles.DetailMeta.Width(contentWidth).Render("Restart policy for "+selected.DisplayName()+":"))
+	if m.actionTarget != nil {
+		lines = append(lines, renderer.Styles.DetailMeta.Width(contentWidth).Render("Restart policy for "+m.actionTarget.DisplayName()+":"))
 	}
 	lines = append(lines, "")
 	for i, option := range restartPolicyOptions {
@@ -3382,6 +3381,9 @@ func (m Model) resourceLimitOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	prompt := "Memory limit (e.g. 512m, 1g, or bytes; 0 = no limit):"
 	if m.resourceLimitKind == "cpu" {
 		prompt = "CPU limit in cores (e.g. 0.5, 1, 2; 0 = no limit):"
+	}
+	if m.actionTarget != nil {
+		prompt = m.actionTarget.DisplayName() + "\n" + prompt
 	}
 	lines := []string{
 		renderer.Styles.DetailMeta.Width(contentWidth).Render(prompt),
@@ -3567,7 +3569,7 @@ func (m Model) systemFieldDisplay(field systemField) (string, string) {
 	case systemFieldRemoteSocket:
 		return "Remote socket", m.systemDraft.RemoteSocket
 	case systemFieldLocalSocket:
-		return "Local socket", m.systemDraft.LocalSocket
+		return "Local socket", emptyAsDefault(m.systemDraft.LocalSocket)
 	default:
 		return "", ""
 	}
@@ -5335,6 +5337,17 @@ func formatList(values []string, limit int) string {
 		values = append(values[:limit], fmt.Sprintf("... %d more", len(values)-limit))
 	}
 	return strings.Join(values, "\n")
+}
+
+// displaySafe makes text supplied by an image or container safe to print:
+// labels and environment values can hold escape sequences that would
+// otherwise drive the user's terminal. Newlines are kept.
+func displaySafe(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = sanitizeLine(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func formatMap(values map[string]string, limit int) string {
